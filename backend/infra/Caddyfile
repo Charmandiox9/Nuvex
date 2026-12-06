@@ -1,10 +1,9 @@
 {
   admin off
-  auto_https disable_redirects
+  auto_https off
 }
 
-{$NUVEX_HOST:localhost} {
-  tls internal
+:80 {
   header {
     X-Content-Type-Options nosniff
     Referrer-Policy no-referrer
