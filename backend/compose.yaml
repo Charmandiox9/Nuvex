@@ -120,10 +120,8 @@ services:
     image: caddy:2.10-alpine
     restart: unless-stopped
     networks: [edge]
-    ports:
-      - "${NUVEX_BIND:-127.0.0.1}:${NUVEX_HTTPS_PORT:-443}:443"
-    environment:
-      NUVEX_HOST: ${NUVEX_HOST:-localhost}
+    expose:
+      - "80"
     volumes:
       - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
       - ${NUVEX_DATA:-./data}/caddy:/data
