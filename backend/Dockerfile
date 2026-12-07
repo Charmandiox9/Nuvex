@@ -40,3 +40,6 @@ WORKDIR /app/backend
 ENV NODE_ENV=production
 USER node
 CMD ["node", "dist/src/worker/main.js"]
+
+FROM caddy:2.10-alpine AS caddy
+COPY backend/infra/Caddyfile /etc/caddy/Caddyfile

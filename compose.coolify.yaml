@@ -117,13 +117,16 @@ services:
       PORT: "3000"
 
   caddy:
-    image: caddy:2.10-alpine
+    image: ${NUVEX_CADDY_IMAGE:-nuvex-caddy:local}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: caddy
     restart: unless-stopped
     networks: [edge]
     expose:
       - "80"
     volumes:
-      - ./backend/infra/Caddyfile:/etc/caddy/Caddyfile:ro
       - ${NUVEX_DATA:-./data}/caddy:/data
     depends_on:
       api: { condition: service_healthy }
