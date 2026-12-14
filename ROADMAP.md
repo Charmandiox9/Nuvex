@@ -6,7 +6,7 @@ Plan de trabajo por prioridad. Mantén las casillas y el estado de las entregas 
 
 1. **Transferencias**. Implementada y verificada en escritorio y móvil. El explorador permanece abierto al subir. La cola admite varios lotes con un máximo de tres archivos activos y muestra el progreso y el reintento. La prueba de navegador interrumpe el segundo bloque y verifica que el primero se conserva al reintentar.
 2. **Almacenamiento**. Cuota, espacio libre real, tamaño de la papelera y diez archivos activos más grandes implementados. Verificado en escritorio y móvil con una lectura del volumen de SeaweedFS. Queda pendiente una medición agregada fiable del ahorro por JPEG.
-3. **Navegación y móvil**. Las secciones y carpetas tienen rutas propias. Queda pendiente conservar búsqueda y filtros en la URL, mostrar la ubicación en los resultados y agrupar filtros y acciones en pantallas pequeñas.
+3. **Navegación y móvil**. La URL conserva búsqueda, tipo, fecha, tamaño y orden al volver o recargar. Los resultados enlazan a su carpeta y la ruta permite saltar a cualquier antecesor. Ctrl o Cmd + K enfoca la búsqueda. Mayús permite seleccionar un intervalo de la página. El clic derecho y la pulsación prolongada abren las acciones. En móvil los filtros se agrupan en un panel inferior y las acciones de selección permanecen visibles al desplazarse. Se puede deshacer el último envío a la papelera desde la vista actual.
 4. **Duplicados exactos**. Avisar cuando coincida el contenido verificado. Permitir omitir o conservar ambos archivos.
 5. **Enlaces para invitados**. Aclarar el vencimiento y permiso de descarga. Mostrar mensajes específicos para enlaces vencidos, revocados o sin canjes.
 
