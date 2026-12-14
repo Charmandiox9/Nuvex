@@ -35,7 +35,10 @@ export default function SharePageView() {
       return api<SharePage>(scope + '?' + params);
     },
     getNextPageParam: (last) => last.nextCursor ?? undefined,
-    refetchInterval: 5000,
+    refetchInterval: query => {
+      if (query.state.error instanceof ApiError && query.state.error.status === 403) return false;
+      return query.state.data ? 5000 : 30_000;
+    },
   });
   const data = query.data?.pages[0];
   const loaded = query.data?.pages ?? [];

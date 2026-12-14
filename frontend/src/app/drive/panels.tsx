@@ -177,7 +177,7 @@ export function Imports({ parentId, folderName }: { parentId: string; folderName
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const jobs = useQuery({ queryKey: ['imports'], queryFn: () => api<ImportItem[]>('/imports'), refetchInterval: 4000 });
+  const jobs = useQuery({ queryKey: ['imports'], queryFn: () => api<ImportItem[]>('/imports'), refetchInterval: query => query.state.data?.some(item => ['queued', 'processing'].includes(item.state)) ? 4000 : false });
   const deepseek = useQuery({ queryKey: ['deepseek'], queryFn: () => api<{ configured: boolean }>('/imports/deepseek') });
   const [showConsent, setShowConsent] = useState(false);
   const [jobPage, setJobPage] = useState(1);
