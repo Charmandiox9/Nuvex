@@ -129,17 +129,29 @@ export class FilesService {
 
   private async visibleEntries(ownerId: string, rows: Entry[]) {
     if (!rows.length) return [];
-    // UNION terminates even on cycles. Only paths reaching the owner's root are visible.
-    const visible = await this.db.client.$queryRaw<{ origin: string }[]>`
-      WITH RECURSIVE paths(origin, parent) AS (
-        SELECT id, "parentId" FROM "Entry"
+    // UNION deduplicates common ancestors and terminates on cycles.
+    const ancestors = await this.db.client.$queryRaw<Pick<Entry, 'id' | 'parentId' | 'name' | 'kind'>[]>`
+      WITH RECURSIVE paths AS (
+        SELECT id, "parentId", name, kind FROM "Entry"
         WHERE id IN (${Prisma.join(rows.map(row => row.id))}) AND "ownerId" = ${ownerId} AND "trashedAt" IS NULL
         UNION
-        SELECT paths.origin, folder."parentId" FROM paths JOIN "Entry" folder ON folder.id = paths.parent
+        SELECT folder.id, folder."parentId", folder.name, folder.kind FROM paths JOIN "Entry" folder ON folder.id = paths."parentId"
         WHERE folder."ownerId" = ${ownerId} AND folder.kind = 'folder' AND folder."trashedAt" IS NULL
-      ) SELECT origin FROM paths WHERE parent = ''`;
-    const ids = new Set(visible.map(row => row.origin));
-    return rows.filter(row => ids.has(row.id));
+      ) SELECT * FROM paths`;
+    const byId = new Map(ancestors.map(row => [row.id, row]));
+    return rows.flatMap(row => {
+      const current = byId.get(row.id);
+      if (!current || current.parentId !== row.parentId) return [];
+      const names: string[] = [];
+      let parent = current.parentId;
+      while (parent) {
+        const folder = byId.get(parent);
+        if (!folder || folder.kind !== 'folder' || names.length >= ancestors.length) return [];
+        names.push(folder.name);
+        parent = folder.parentId;
+      }
+      return [{ ...serializeEntry(row), location: names.reverse().join(' / ') }];
+    });
   }
 
   async list(ownerId: string, parentId: string, search: string, view: string, cursor?: string, sort = 'name', filters: ListFilters = {}, limit = 100) {
@@ -177,15 +189,15 @@ export class FilesService {
       },
       orderBy: [foldersFirst, sortBy, { id: 'asc' }], take: batchSize, ...(after ? { cursor: { id: after }, skip: 1 } : {}),
     });
-    const visible: Entry[] = [];
+    const visible: ReturnType<typeof serializeEntry>[] = [];
     let after = cursor;
     do {
       const rows = await fetchBatch(after);
-      visible.push(...(global ? await this.visibleEntries(ownerId, rows) : rows));
+      visible.push(...(global ? await this.visibleEntries(ownerId, rows) : rows.map(serializeEntry)));
       if (rows.length < batchSize) break;
       after = rows.at(-1)?.id;
     } while (visible.length <= take);
-    return { items: visible.slice(0, take).map(serializeEntry), nextCursor: visible.length > take ? visible[take - 1].id : undefined };
+    return { items: visible.slice(0, take), nextCursor: visible.length > take ? visible[take - 1].id : undefined };
   }
 
   async folderCreate(ownerId: string, body: FolderBody, reuse = false) {

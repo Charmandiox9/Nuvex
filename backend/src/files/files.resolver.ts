@@ -24,6 +24,7 @@ function parseDate(value: string | undefined): Date | undefined {
 @ObjectType()
 class FileItem {
   @Field() id!: string;
+  @Field({ nullable: true }) location?: string;
   @Field() parentId!: string;
   @Field() name!: string;
   @Field() kind!: string;

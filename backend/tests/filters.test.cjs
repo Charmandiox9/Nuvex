@@ -10,7 +10,7 @@ const { configure } = require('../dist/src/http/setup');
 const { Storage } = require('../dist/src/storage/storage');
 
 const query = `query Q($view:String!,$parentId:String!,$search:String!,$sort:String!,$limit:Int,$cursor:String,$kind:String,$mimePrefix:String,$minSize:String,$maxSize:String,$from:String,$to:String){
-  entries(view:$view,parentId:$parentId,search:$search,sort:$sort,limit:$limit,cursor:$cursor,kind:$kind,mimePrefix:$mimePrefix,minSize:$minSize,maxSize:$maxSize,from:$from,to:$to){nextCursor items{id name kind mime size}}
+  entries(view:$view,parentId:$parentId,search:$search,sort:$sort,limit:$limit,cursor:$cursor,kind:$kind,mimePrefix:$mimePrefix,minSize:$minSize,maxSize:$maxSize,from:$from,to:$to){nextCursor items{id name kind mime size location}}
 }`;
 
 const suite = process.env.NUVEX_INTEGRATION === '1' ? describe : describe.skip;
@@ -87,11 +87,14 @@ suite('Filtros de búsqueda en GraphQL', () => {
     await database.entry.createMany({ data: Array.from({ length: 104 }, (_, i) => ({
       ownerId, name: 'batch-' + String(i).padStart(3, '0'), kind: 'file', mediaStatus: 'ready', parentId: i < 102 ? child.id : '',
     })) });
+    const nested = await list({ view: 'files', parentId: '', search: 'batch-000', sort: 'name' });
+    expect(nested.body.data.entries.items[0].location).toBe('Raíz / Hija');
     await database.entry.update({ where: { id: root.id }, data: { trashedAt: new Date() } });
     expect((await path()).body.errors).toBeDefined();
     for (const view of ['files', 'gallery']) {
       const args = { view, parentId: '', search: 'batch-', sort: 'name', limit: 1 };
       const first = (await list(args)).body.data.entries;
+      expect(first.items[0].location).toBe('');
       expect(first.items.map(row => row.name)).toEqual(['batch-102']);
       const last = (await list({ ...args, cursor: first.nextCursor })).body.data.entries;
       expect(last.items.map(row => row.name)).toEqual(['batch-103']);
