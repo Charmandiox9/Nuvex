@@ -5,3 +5,5 @@ export const driveQuery = `query Drive($view:String!,$parentId:String!,$search:S
 export const previewQuery = `query Preview($id:String!){entry(id:$id){${entryFields}}}`;
 
 export const destinationQuery = `query Destination($id:String!,$cursor:String){entries(parentId:$id,cursor:$cursor){nextCursor items{${entryFields}}}}`;
+
+export const folderPathQuery = `query FolderPath($id:String!){folderPath(id:$id){${entryFields}}}`;

@@ -9,8 +9,8 @@ const { AppModule } = require('../dist/src/app.module');
 const { configure } = require('../dist/src/http/setup');
 const { Storage } = require('../dist/src/storage/storage');
 
-const query = `query Q($view:String!,$parentId:String!,$search:String!,$sort:String!,$cursor:String,$kind:String,$mimePrefix:String,$minSize:String,$maxSize:String,$from:String,$to:String){
-  entries(view:$view,parentId:$parentId,search:$search,sort:$sort,cursor:$cursor,kind:$kind,mimePrefix:$mimePrefix,minSize:$minSize,maxSize:$maxSize,from:$from,to:$to){items{id name kind mime size}}
+const query = `query Q($view:String!,$parentId:String!,$search:String!,$sort:String!,$limit:Int,$cursor:String,$kind:String,$mimePrefix:String,$minSize:String,$maxSize:String,$from:String,$to:String){
+  entries(view:$view,parentId:$parentId,search:$search,sort:$sort,limit:$limit,cursor:$cursor,kind:$kind,mimePrefix:$mimePrefix,minSize:$minSize,maxSize:$maxSize,from:$from,to:$to){nextCursor items{id name kind mime size}}
 }`;
 
 const suite = process.env.NUVEX_INTEGRATION === '1' ? describe : describe.skip;
@@ -74,6 +74,29 @@ suite('Filtros de búsqueda en GraphQL', () => {
 
     const small = await list({ view: 'files', parentId: '', search: '', sort: 'name', maxSize: '3', kind: 'file' });
     expect(small.body.data.entries.items.map((item) => item.name)).toEqual(['foto.png']);
+  });
+
+  test('omite ramas en papelera antes de paginar y valida la ruta completa', async () => {
+    const ownerId = owner.id;
+    const root = await database.entry.create({ data: { ownerId, name: 'Raíz', kind: 'folder' } });
+    const child = await database.entry.create({ data: { ownerId, parentId: root.id, name: 'Hija', kind: 'folder' } });
+    const path = () => client.post('/graphql').set('X-Nuvex-Request', '1').send({
+      query: 'query($id:String!){folderPath(id:$id){id}}', variables: { id: child.id },
+    });
+    expect((await path()).body.data.folderPath).toEqual([{ id: root.id }, { id: child.id }]);
+    await database.entry.createMany({ data: Array.from({ length: 104 }, (_, i) => ({
+      ownerId, name: 'batch-' + String(i).padStart(3, '0'), kind: 'file', mediaStatus: 'ready', parentId: i < 102 ? child.id : '',
+    })) });
+    await database.entry.update({ where: { id: root.id }, data: { trashedAt: new Date() } });
+    expect((await path()).body.errors).toBeDefined();
+    for (const view of ['files', 'gallery']) {
+      const args = { view, parentId: '', search: 'batch-', sort: 'name', limit: 1 };
+      const first = (await list(args)).body.data.entries;
+      expect(first.items.map(row => row.name)).toEqual(['batch-102']);
+      const last = (await list({ ...args, cursor: first.nextCursor })).body.data.entries;
+      expect(last.items.map(row => row.name)).toEqual(['batch-103']);
+      expect(last.nextCursor).toBeNull();
+    }
   });
 
   test('rechaza filtros inválidos', async () => {

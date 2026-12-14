@@ -77,8 +77,20 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
   await expect(page).toHaveURL(/\/drive\/gallery$/);
   await page.goto(nestedUrl);
   await expect(page.getByRole('heading', { name: 'Subcarpeta' })).toBeVisible();
+  const queries: string[] = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/graphql') && request.method() === 'POST') {
+      queries.push(request.postDataJSON().query);
+    }
+  });
+  await page.clock.install();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Subcarpeta' })).toBeVisible();
+  await expect(page.locator('.empty')).toBeVisible();
+  expect(queries.filter(query => query.includes('query FolderPath'))).toHaveLength(1);
+  expect(queries.some(query => query.includes('query Preview'))).toBe(false);
+  await page.clock.fastForward(10_000);
+  expect(queries.filter(query => query.includes('query Drive'))).toHaveLength(1);
   await page.getByRole('link', { name: 'Documentos', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Documentos' })).toBeVisible();
   let releaseParts = () => {};

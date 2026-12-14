@@ -5,7 +5,7 @@ import archiver from 'archiver';
 import sharp from 'sharp';
 import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException, UnsupportedMediaTypeException } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import type { Entry, Prisma } from '../../prisma/generated/client';
+import { type Entry, Prisma } from '../../prisma/generated/client';
 import { serialTransaction } from '../../prisma/transaction';
 import { Database } from '../database/database.service';
 import { AppException } from '../common/errors';
@@ -107,9 +107,44 @@ export class FilesService {
     throw new AppException('files.conflict', 'Ya existe un elemento con ese nombre.', 409, { suggestedName });
   }
 
+  async folderPath(ownerId: string, id: string) {
+    const rows = await this.db.client.$queryRaw<Entry[]>`
+      WITH RECURSIVE path AS (
+        SELECT * FROM "Entry" WHERE id = ${id} AND "ownerId" = ${ownerId} AND kind = 'folder' AND "trashedAt" IS NULL
+        UNION
+        SELECT parent.* FROM "Entry" parent JOIN path ON parent.id = path."parentId"
+        WHERE parent."ownerId" = ${ownerId} AND parent.kind = 'folder' AND parent."trashedAt" IS NULL
+      ) SELECT * FROM path`;
+    const folders = new Map(rows.map(row => [row.id, row]));
+    const path = [];
+    while (id) {
+      const folder = folders.get(id);
+      if (!folder) throw new AppException('files.notFound', 'Carpeta no encontrada.', 404);
+      folders.delete(id);
+      path.push(serializeEntry(folder));
+      id = folder.parentId;
+    }
+    return path.reverse();
+  }
+
+  private async visibleEntries(ownerId: string, rows: Entry[]) {
+    if (!rows.length) return [];
+    // UNION terminates even on cycles. Only paths reaching the owner's root are visible.
+    const visible = await this.db.client.$queryRaw<{ origin: string }[]>`
+      WITH RECURSIVE paths(origin, parent) AS (
+        SELECT id, "parentId" FROM "Entry"
+        WHERE id IN (${Prisma.join(rows.map(row => row.id))}) AND "ownerId" = ${ownerId} AND "trashedAt" IS NULL
+        UNION
+        SELECT paths.origin, folder."parentId" FROM paths JOIN "Entry" folder ON folder.id = paths.parent
+        WHERE folder."ownerId" = ${ownerId} AND folder.kind = 'folder' AND folder."trashedAt" IS NULL
+      ) SELECT origin FROM paths WHERE parent = ''`;
+    const ids = new Set(visible.map(row => row.origin));
+    return rows.filter(row => ids.has(row.id));
+  }
+
   async list(ownerId: string, parentId: string, search: string, view: string, cursor?: string, sort = 'name', filters: ListFilters = {}, limit = 100) {
     const take = Math.min(Math.max(Math.trunc(Number.isFinite(limit) ? limit : 100), 1), 100);
-    if (view === 'files') await this.folder(ownerId, parentId);
+    if (view === 'files' && parentId) await this.folderPath(ownerId, parentId);
     const query = search.trim().slice(0, 200);
     const hasFilters = Boolean(filters.kind || filters.mimePrefix
       || filters.minSize !== undefined || filters.maxSize !== undefined || filters.from || filters.to);
@@ -117,7 +152,8 @@ export class FilesService {
     const sortBy: Prisma.EntryOrderByWithRelationInput = sort === 'recent' ? { updatedAt: 'desc' } : sort === 'size' ? { size: 'desc' } : { name: 'asc' };
     // "folder" ordena después de "file" en texto: descendente deja las carpetas primero.
     const foldersFirst: Prisma.EntryOrderByWithRelationInput = { kind: 'desc' };
-    const rows = await this.db.client.entry.findMany({
+    const batchSize = global ? 101 : take + 1;
+    const fetchBatch = (after?: string) => this.db.client.entry.findMany({
       where: {
         ownerId, trashedAt: view === 'trash' ? { not: null } : null,
         ...(view === 'trash' ? { purging: false } : {}),
@@ -139,16 +175,17 @@ export class FilesService {
           },
         } : {}),
       },
-      orderBy: [foldersFirst, sortBy, { id: 'asc' }], take: take + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      orderBy: [foldersFirst, sortBy, { id: 'asc' }], take: batchSize, ...(after ? { cursor: { id: after }, skip: 1 } : {}),
     });
-    const page = rows.slice(0, take);
-    const visible = view !== 'trash' && (query || hasFilters || view === 'gallery')
-      ? (await Promise.all(page.map(async (row) => {
-        try { return await this.active(ownerId, row.id); }
-        catch (error) { if (error instanceof NotFoundException) return null; throw error; }
-      }))).filter((row): row is Entry => row !== null)
-      : page;
-    return { items: visible.map(serializeEntry), nextCursor: rows.length > take ? page.at(-1)?.id : undefined };
+    const visible: Entry[] = [];
+    let after = cursor;
+    do {
+      const rows = await fetchBatch(after);
+      visible.push(...(global ? await this.visibleEntries(ownerId, rows) : rows));
+      if (rows.length < batchSize) break;
+      after = rows.at(-1)?.id;
+    } while (visible.length <= take);
+    return { items: visible.slice(0, take).map(serializeEntry), nextCursor: visible.length > take ? visible[take - 1].id : undefined };
   }
 
   async folderCreate(ownerId: string, body: FolderBody, reuse = false) {

@@ -75,6 +75,11 @@ export class FilesResolver {
     return this.files.list((await this.auth.session(req)).ownerId, parentId, search, view, cursor, sort, filters, limit);
   }
 
+  @GqlQuery(() => [FileItem])
+  async folderPath(@Context('req') req: Request, @Args('id', { type: () => String }) id: string) {
+    return this.files.folderPath((await this.auth.session(req)).ownerId, id);
+  }
+
   @GqlQuery(() => FileItem)
   async entry(@Context('req') req: Request, @Args('id', { type: () => String }) id: string) {
     return serializeEntry(await this.files.active((await this.auth.session(req)).ownerId, id));

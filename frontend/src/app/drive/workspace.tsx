@@ -14,7 +14,7 @@ import { sileo } from 'sileo';
 import { ApiError, api, content, gql } from '@/lib/api';
 import { formatBytes, message } from '@/lib/format';
 import { collectDroppedFiles } from '@/lib/dropped-files';
-import { destinationQuery, driveQuery, previewQuery } from '@/graphql/entries';
+import { destinationQuery, driveQuery, folderPathQuery, previewQuery } from '@/graphql/entries';
 import type { Entry, Page } from '@/types/entry';
 import { Brand } from '@/components/brand';
 import { FileVisual } from '@/components/file-visual';
@@ -48,6 +48,7 @@ const operationIcons: Record<Operation, LucideIcon> = {
   folder: FolderPlus, rename: Pencil, move: FolderInput, copy: Copy,
   restore: RotateCcw, purge: Trash2, share: Link2,
 };
+const isProcessing = (entry: Entry) => ['queued', 'processing'].includes(entry.mediaStatus);
 const PAGE_SIZE = 24;
 const isViewableMedia = (row: Entry) => {
   if (row.kind !== 'file') return false;
@@ -127,20 +128,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   }, [me.error, href, router]);
   const folderPath = useQuery({
     queryKey: ['folder-path', folderId],
-    queryFn: async () => {
-      const ancestors: Entry[] = [];
-      const seen = new Set<string>();
-      let id = folderId ?? '';
-      while (id) {
-        if (seen.has(id)) throw new ApiError(404, t('drive.folderUnavailable'));
-        seen.add(id);
-        const { entry } = await gql<{ entry: Entry }>(previewQuery, { id });
-        if (entry.kind !== 'folder') throw new ApiError(404, t('drive.folderUnavailable'));
-        ancestors.push(entry);
-        id = entry.parentId;
-      }
-      return ancestors.reverse();
-    },
+    queryFn: () => gql<{ folderPath: Entry[] }>(folderPathQuery, { id: folderId }).then(data => data.folderPath),
     enabled: Boolean(me.data && folderId),
   });
   useEffect(() => {
@@ -161,13 +149,13 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     ).then((data) => data.entries),
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     enabled: Boolean(me.data && showListing && folderReady),
-    refetchInterval: 4500,
+    refetchInterval: query => query.state.data?.pages.some(page => page.items.some(isProcessing)) ? 4500 : 60_000,
   });
   const quota = useQuery({ queryKey: ['quota'], queryFn: () => api<{ used: string; quota: string }>('/quota'), enabled: Boolean(me.data) });
   const previewDetails = useQuery({
     queryKey: ['preview', preview?.id],
     queryFn: () => gql<{ entry: Entry }>(previewQuery, { id: preview!.id }).then((data) => data.entry),
-    enabled: Boolean(preview), refetchInterval: 3500,
+    enabled: Boolean(preview), refetchInterval: query => query.state.data && isProcessing(query.state.data) ? 3500 : false,
   });
   const choosingFolder = Boolean(op && (['move', 'copy'].includes(op.name) || (op.name === 'restore' && !restoreOriginal)));
   const destination = movePath.at(-1)?.id ?? '';
@@ -227,7 +215,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   const active = rows.filter((row) => selected.includes(row.id));
   const allSelected = rows.length > 0 && rows.every((row) => selected.includes(row.id));
   const detail = previewDetails.data ?? preview;
-  const busyMedia = detail && ['processing', 'queued'].includes(detail.mediaStatus);
+  const busyMedia = detail && isProcessing(detail);
   const clearDialog = () => { setOp(undefined); setPreview(undefined); setShare(undefined); setOperationError(''); setSuggested(''); };
   function openOp(name: Operation, rows: Entry[] = []) {
     setMovePath(name === 'restore' ? [] : path);
@@ -581,8 +569,8 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
           </div>}
           {entries.isSuccess && !allRows.length && <div className="empty">
             <div className="empty-icon">{view === 'trash' ? <Trash2 /> : view === 'gallery' ? <Images /> : <Folder />}</div>
-            <h2>{filter ? t('drive.emptyNoResults') : view === 'trash' ? t('drive.emptyTrash') : view === 'gallery' ? t('drive.emptyGallery') : t('drive.emptyFolder')}</h2>
-            {view === 'files' && !filter && <p>{t('drive.emptyHint')}</p>}
+            <h2>{filter || filters.active ? t('drive.emptyNoResults') : view === 'trash' ? t('drive.emptyTrash') : view === 'gallery' ? t('drive.emptyGallery') : t('drive.emptyFolder')}</h2>
+            {view === 'files' && !filter && !filters.active && <p>{t('drive.emptyHint')}</p>}
           </div>}
           {rows.length > 0 && <div className={'entries ' + (layout === 'grid' || view === 'gallery' ? 'grid-view' : 'list-view')}>
             {rows.map((row) => {

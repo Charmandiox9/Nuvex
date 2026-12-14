@@ -29,3 +29,5 @@ query Files($parent: String!, $cursor: String, $limit: Int) {
 ```
 
 Usa `view: "gallery"` para medios y `view: "trash"` para la papelera. El argumento opcional `search` busca por nombre. `limit` acota el tamaño de página entre 1 y 100 (100 por defecto); la web usa páginas de 24. Filtros opcionales: `kind` (`file` o `folder`), `mimePrefix`, `minSize`/`maxSize` (bytes como cadena decimal) y `from`/`to` (ISO sobre `updatedAt`). Con `search` o cualquier filtro, la consulta se hace sobre toda la unidad.
+
+La consulta privada `folderPath(id: String!)` devuelve las carpetas desde la raíz hasta la indicada en orden. Rechaza rutas incompletas o en la papelera. Búsqueda, filtros y galería excluyen descendientes de la papelera antes de paginar.
