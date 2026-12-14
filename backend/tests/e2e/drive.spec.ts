@@ -201,4 +201,78 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
   await expect(quota.getByText(/^8 MB de /)).toBeVisible();
   await page.goto(nestedUrl);
   await expect(page.getByRole('heading', { name: 'Carpeta no disponible' })).toBeVisible();
+
+  await test.step('conserva búsqueda, filtros y orden al abrir una ubicación', async () => {
+    const folder = async (name: string, parentId = '') => {
+      const result = await page.request.post('/api/v1/folders', {
+        headers: { 'X-Nuvex-Request': '1' }, data: { name, parentId },
+      });
+      expect(result.status()).toBe(201);
+      return (await result.json()).id as string;
+    };
+    const parent = await folder('Archivo de proyectos');
+    for (const name of ['Serie A', 'Serie B', 'Serie C']) await folder(name, parent);
+    await page.goto('/drive');
+    const search = page.getByRole('searchbox');
+    await expect(search).toBeVisible();
+    await page.keyboard.press('Control+k');
+    await expect(search).toBeFocused();
+    await search.fill('Serie');
+    await expect(page.getByRole('article')).toHaveCount(3);
+    const mobile = info.project.name === 'mobile';
+    if (mobile) await page.getByRole('button', { name: 'Filtros' }).click();
+    await page.getByLabel('Filtrar por tipo').selectOption('folder');
+    await page.getByLabel('Filtrar por fecha').selectOption('week');
+    await page.getByLabel('Filtrar por tamaño').selectOption('small');
+    await page.getByLabel('Orden de archivos').selectOption('recent');
+    if (mobile) {
+      await page.screenshot({ path: info.outputPath('filtros.png') });
+      await page.getByRole('button', { name: 'Ver resultados' }).click();
+    }
+    await expect(page).toHaveURL(/sort=recent/);
+    const results = page.url();
+    await page.reload();
+    await expect(search).toHaveValue('Serie');
+    await expect(page.getByRole('article')).toHaveCount(3);
+    await page.screenshot({ path: info.outputPath('resultados.png') });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByRole('link', { name: 'Archivo de proyectos' }).first().click();
+    await expect(page.getByRole('heading', { name: 'Archivo de proyectos' })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(results);
+    await expect(search).toHaveValue('Serie');
+    const rows = page.getByRole('article');
+    await expect(rows).toHaveCount(3);
+    const entry = rows.first().locator('.entry-button');
+    if (mobile) {
+      await entry.scrollIntoViewIfNeeded();
+      const rect = await entry.boundingBox();
+      if (!rect) throw new Error('No se encontró la carpeta');
+      const session = await page.context().newCDPSession(page);
+      await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: rect.x + 12, y: rect.y + 12 }] });
+      await expect(page.getByRole('menu')).toBeVisible();
+      await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await session.detach();
+    } else await entry.click({ button: 'right' });
+    await expect(page.getByRole('menu')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await rows.first().getByRole('checkbox').check();
+    if (mobile) await page.getByRole('button', { name: /Seleccionar tod/ }).click();
+    else await rows.last().getByRole('checkbox').click({ modifiers: ['Shift'] });
+    await expect(page.getByText('3 seleccionados')).toBeVisible();
+    await page.getByRole('button', { name: 'Mover a papelera' }).click();
+    await expect(page.getByRole('heading', { name: 'Sin resultados' })).toBeVisible();
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect(rows).toHaveCount(3);
+    if (mobile) await page.setViewportSize({ width: 320, height: 650 });
+    await page.getByRole('button', { name: 'Vista de cuadrícula' }).click();
+    await expect(page.locator('.grid-view .result-location')).toHaveCount(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByRole('button', { name: 'Vista de lista' }).click();
+    if (mobile) await page.getByRole('button', { name: /Filtros/ }).click();
+    await page.getByRole('button', { name: 'Limpiar filtros' }).click();
+    if (mobile) await page.getByRole('button', { name: 'Ver resultados' }).click();
+    await expect(page).toHaveURL(/\/drive\?q=Serie&sort=recent$/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
 });
