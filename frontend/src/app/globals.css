@@ -345,3 +345,62 @@ dialog::backdrop { background: #080d08b9; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+.search kbd { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font: inherit; font-size: 12px; border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; pointer-events: none; }
+.search:focus-within kbd, .search:has(input:not(:placeholder-shown)) kbd { display: none; }
+.folder-trail, .folder-trail a, .result-location { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); }
+.folder-trail { flex-wrap: wrap; margin-bottom: 8px; }
+.folder-trail a { min-height: 32px; max-width: 100%; }
+.folder-trail a:hover, .result-location:hover { color: var(--accent); text-decoration: underline; }
+.folder-trail span, .result-location span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.folder-trail svg, .result-location svg { flex: none; }
+.workspace-heading > div, .listing-tools > span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.listing-tools { flex-wrap: wrap; }
+.listing-tools > .actions { min-width: 0; }
+.result-location { max-width: 34%; font-size: 13px; min-height: 36px; }
+.grid-view article:has(.result-location) { flex-direction: column; gap: 2px; }
+.grid-view .result-location { max-width: 100%; }
+.row-menu-list { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+.selection { position: sticky; top: 6px; z-index: 5; }
+.trash-notice { background: var(--surface); padding: 6px 12px; margin-bottom: 12px; border-radius: 10px; }
+.trash-notice .icon-button { margin-left: auto; }
+.trash-notice p { flex-basis: 100%; }
+@media (max-width: 850px) {
+  .search kbd, .topbar-left > button { display: none; }
+  .filter-sheet { margin: auto auto 0; width: min(100%, 520px); max-width: 100%; border-radius: 18px 18px 0 0; overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom); }
+  .filter-sheet select, .filter-sheet button, .selection .icon-button, .row-menu-item, .row-menu-button, .lightbox .icon-button, .folder-trail a { min-height: 44px; }
+  .filter-sheet select { width: 100%; font-size: 16px; }
+  .filter-sheet h2 { display: flex; align-items: center; min-height: 44px; margin-bottom: 4px; }
+  .filter-sheet .primary { width: 100%; }
+  .row-menu-button, .lightbox .icon-button, .selection .icon-button { min-width: 44px; }
+  .entry-button { -webkit-touch-callout: none; user-select: none; }
+  .entries input[type=checkbox] { width: 22px; height: 22px; }
+  .entries article { scroll-margin-top: 72px; }
+  .selection { flex-wrap: nowrap; overflow-x: auto; padding: 6px; gap: 4px; scroll-padding: 6px; }
+  .selection > * { flex: none; }
+  .listing-tools > .actions { flex: 1; justify-content: space-between; }
+  .lightbox-bar { padding-top: max(12px, env(safe-area-inset-top)); }
+  .lightbox-stage { position: relative; padding-bottom: calc(66px + env(safe-area-inset-bottom)); }
+  .lightbox-nav { position: absolute; bottom: max(8px, env(safe-area-inset-bottom)); width: 48px; height: 48px; }
+  .lightbox-nav:first-child { right: calc(50% + 8px); }
+  .lightbox-nav:last-child { left: calc(50% + 8px); }
+  .lightbox-stage:not(:has(.lightbox-nav)) { padding-bottom: 12px; }
+}
+@media (max-width: 620px) {
+  .workspace-body { padding-block: 18px; }
+  .workspace-heading { gap: 10px; margin-bottom: 16px; }
+  .workspace-heading .actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workspace-heading .primary { grid-column: 1 / -1; }
+  .workspace-heading .secondary { padding-inline: 6px; }
+  .listing-tools > span { flex-basis: 100%; }
+  .listing-tools > .actions { flex-basis: 100%; }
+  .list-view article { gap: 7px; padding: 6px 8px; }
+  .list-view article:has(.result-location) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 0; }
+  .list-view article:has(.result-location) time { display: none; }
+  .list-view .result-location { grid-column: 2 / -1; grid-row: 2; max-width: 100%; }
+  .list-view article:has(.result-location) .row-menu { grid-column: 3; grid-row: 1; }
+}
+@media (max-width: 385px) {
+  .workspace-heading .actions { grid-template-columns: minmax(0, 1fr); }
+  .listing-tools .secondary { padding-inline: 8px; }
+  .breadcrumbs span:last-child { overflow: hidden; text-overflow: ellipsis; }
+}

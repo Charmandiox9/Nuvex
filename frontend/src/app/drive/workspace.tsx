@@ -8,7 +8,7 @@ import { animate, stagger } from 'animejs';
 import {
   ArrowLeft, ArrowUpFromLine, ChevronRight, Copy, Download, Eye, FileJson, Folder, FolderInput, FolderPlus,
   Grid2X2, HardDrive, Image as ImageIcon, ImageOff, Images, Link2, List, ListChecks, LogOut, PanelLeftClose,
-  PanelLeftOpen, Pencil, RotateCcw, Search, Settings as SettingsIcon, Trash2, X, type LucideIcon,
+  PanelLeftOpen, Pencil, RotateCcw, Search, SlidersHorizontal, Settings as SettingsIcon, Trash2, X, type LucideIcon,
 } from 'lucide-react';
 import { sileo } from 'sileo';
 import { ApiError, api, content, gql } from '@/lib/api';
@@ -26,6 +26,7 @@ import { Imports, LinkPanel, Settings } from './panels';
 import { StoragePanel } from './storage';
 import { drivePath, driveRouteFromPathname, type DriveRoute, type DriveView } from './routes';
 import { TransferSummary, Transfers } from '@/components/transfers';
+import { useListingOptions } from './use-listing-options';
 import { useTransfers } from '@/hooks/use-transfers';
 import { useI18n } from '@/i18n/provider';
 
@@ -74,13 +75,23 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     localStorage.setItem('nuvex-sidebar', next ? 'open' : 'closed');
   }
   const [lastFolderPath, setLastFolderPath] = useState<Entry[]>([]);
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('');
-  const [sort, setSort] = useState('name');
-  const [typeFilter, setTypeFilter] = useState('');
-  const [dateFilter, setDateFilter] = useState('');
-  const [sizeFilter, setSizeFilter] = useState('');
+  const { filter, search, changeSearch, sort, typeFilter, dateFilter, sizeFilter, updateOptions } = useListingOptions();
+  const searchBox = useRef<HTMLInputElement>(null);
+  const sheet = useRef<HTMLDialogElement>(null);
+  const [compact, setCompact] = useState(false);
+  const anchor = useRef<string | undefined>(undefined);
+  const filterCount = [typeFilter, dateFilter, sizeFilter].filter(Boolean).length;
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 850px)');
+    const sync = () => setCompact(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
   const [layout, setLayout] = useState<'list' | 'grid'>('list');
+  const [undoRows, setUndoRows] = useState<Entry[]>([]);
+  const [trashError, setTrashError] = useState('');
+  const [changingTrash, setChangingTrash] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const [preview, setPreview] = useState<Entry>();
@@ -114,7 +125,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
       date.setDate(date.getDate() - days);
       from = date.toISOString();
     }
-    const minSize = sizeFilter === 'medium' ? String(1024 ** 2) : sizeFilter === 'large' ? String(100 * 1024 ** 2) : undefined;
+    const minSize = sizeFilter === 'medium' ? String(1024 ** 2) : sizeFilter === 'large' ? String(100 * 1024 ** 2 + 1) : undefined;
     const maxSize = sizeFilter === 'small' ? String(1024 ** 2 - 1) : sizeFilter === 'medium' ? String(100 * 1024 ** 2) : undefined;
     return { kind, mimePrefix, from, minSize, maxSize, active: Boolean(typeFilter || dateFilter || sizeFilter) };
   }, [typeFilter, dateFilter, sizeFilter]);
@@ -174,16 +185,23 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   const destinationRows = destinations.data?.pages[destinationIndex - 1]?.items ?? [];
 
   useEffect(() => {
-    setSearch(''); setFilter(''); setTypeFilter(''); setDateFilter(''); setSizeFilter('');
+    setUndoRows([]); setTrashError('');
     setViewerId(undefined); setPreview(undefined); setOp(undefined); setShare(undefined);
     setOperationError(''); setSuggested('');
   }, [view, folderId]);
   useEffect(() => {
-    const timeout = window.setTimeout(() => setFilter(search), 220);
-    return () => window.clearTimeout(timeout);
-  }, [search]);
-  useEffect(() => { setPage(1); setSelected([]); }, [view, parentId, filter, sort, typeFilter, dateFilter, sizeFilter]);
-  useEffect(() => { setSelected([]); }, [page]);
+    function shortcut(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k' || !searchBox.current
+        || document.querySelector('dialog[open]') || viewerId) return;
+      event.preventDefault();
+      searchBox.current.focus();
+      searchBox.current.select();
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [viewerId]);
+  useEffect(() => { setPage(1); anchor.current = undefined; setSelected([]); }, [view, parentId, filter, sort, typeFilter, dateFilter, sizeFilter]);
+  useEffect(() => { anchor.current = undefined; setSelected([]); }, [page]);
   useEffect(() => { setFolderPage(1); }, [destination]);
   useEffect(() => {
     if (!listing.current || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -239,6 +257,17 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     setFolderPage(target);
   }
 
+  function toggleRow(id: string, range: boolean) {
+    const start = rows.findIndex(row => row.id === anchor.current);
+    const end = rows.findIndex(row => row.id === id);
+    if (range && start !== -1 && end !== -1) {
+      const ids = rows.slice(Math.min(start, end), Math.max(start, end) + 1).map(row => row.id);
+      setSelected(previous => Array.from(new Set([...previous, ...ids])));
+    } else {
+      anchor.current = id;
+      setSelected(previous => previous.includes(id) ? previous.filter(item => item !== id) : [...previous, id]);
+    }
+  }
   function openRow(row: Entry) {
     if (view === 'trash') return;
     if (isViewableMedia(row)) { setViewerId(row.id); return; }
@@ -281,7 +310,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
           <ImageOff size={16} /> {t('drive.removeIcon')}
         </button>}
       </>}
-      <button type="button" role="menuitem" className="row-menu-item danger-text" onClick={() => void trashRows([row])}>
+      <button type="button" role="menuitem" className="row-menu-item danger-text" disabled={changingTrash} onClick={() => void trashRows([row])}>
         <Trash2 size={16} /> {t('drive.moveToTrash')}
       </button>
     </>;
@@ -365,13 +394,39 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   }
 
   async function trashRows(targets: Entry[]) {
-    if (!targets.length) return;
+    if (!targets.length || changingTrash) return;
+    const moved: Entry[] = [];
+    setChangingTrash(true);
+    setTrashError('');
     try {
-      for (const row of targets) await api('/entries/' + row.id, 'DELETE');
-      setSelected([]);
-      sileo.success({ title: t('drive.trashed') });
-    } catch (error) { sileo.error({ title: message(error) }); }
-    finally { refresh(); }
+      for (const row of targets) {
+        await api('/entries/' + row.id, 'DELETE');
+        moved.push(row);
+      }
+    } catch (error) { setTrashError(message(error)); }
+    finally {
+      setSelected(ids => ids.filter(id => !moved.some(row => row.id === id)));
+      setUndoRows(moved.reverse());
+      setChangingTrash(false);
+      refresh();
+    }
+  }
+  async function undoTrash() {
+    const pending = [...undoRows];
+    setChangingTrash(true);
+    setTrashError('');
+    try {
+      while (pending.length) {
+        await api('/entries/' + pending[0].id + '/restore', 'POST', {});
+        pending.shift();
+      }
+      sileo.success({ title: t('drive.changesSaved') });
+    } catch (error) { setTrashError(message(error)); }
+    finally {
+      setUndoRows(pending);
+      setChangingTrash(false);
+      refresh();
+    }
   }
   function trash() { return trashRows(active); }
 
@@ -431,6 +486,33 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
 
   if (!me.data) return <main className="session-check"><Brand /><p role={me.error ? 'alert' : 'status'}>{me.error ? message(me.error) : t('drive.opening')}</p></main>;
 
+  const filterControls = <>
+    <select aria-label={t('drive.filterTypeAria')} value={typeFilter} onChange={(event) => { updateOptions({ type: event.target.value }); }}>
+      <option value="">{t('drive.filterTypeAll')}</option>
+      <option value="folder">{t('drive.folder')}</option>
+      <option value="file">{t('drive.filterFile')}</option>
+      <option value="image">{t('drive.filterImage')}</option>
+      <option value="video">{t('drive.filterVideo')}</option>
+      <option value="audio">{t('drive.filterAudio')}</option>
+    </select>
+    <select aria-label={t('drive.filterDateAria')} value={dateFilter} onChange={(event) => { updateOptions({ date: event.target.value }); }}>
+      <option value="">{t('drive.filterDateAny')}</option>
+      <option value="week">{t('drive.filterDateWeek')}</option>
+      <option value="month">{t('drive.filterDateMonth')}</option>
+      <option value="year">{t('drive.filterDateYear')}</option>
+    </select>
+    <select aria-label={t('drive.filterSizeAria')} value={sizeFilter} onChange={(event) => { updateOptions({ size: event.target.value }); }}>
+      <option value="">{t('drive.filterSizeAny')}</option>
+      <option value="small">{t('drive.filterSizeSmall')}</option>
+      <option value="medium">{t('drive.filterSizeMedium')}</option>
+      <option value="large">{t('drive.filterSizeLarge')}</option>
+    </select>
+    {filters.active && <button type="button" className="text-button" onClick={() => { updateOptions({ type: '', date: '', size: '' }); }}>{t('drive.filterClear')}</button>}
+    <select aria-label={t('drive.sortAria')} value={sort} onChange={(event) => updateOptions({ sort: event.target.value })}>
+      <option value="name">{t('drive.sortName')}</option><option value="recent">{t('drive.sortRecent')}</option><option value="size">{t('drive.sortSize')}</option>
+    </select>
+  </>;
+
   return <main className={'drive' + (sidebarOpen ? '' : ' sidebar-collapsed')}>
     <aside className="sidebar">
       <Link href={drivePath('files')} className="brand-button"><Brand /></Link>
@@ -462,7 +544,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
             <div className="breadcrumbs"><span>Drive</span><ChevronRight size={14} /><span>{t(sections.find((item) => item.id === view)?.key ?? '')}</span></div>
           </div>
           <div className="topbar-tools">
-            {showListing && <label className="search"><Search size={17} /><input type="search" aria-label={t('drive.searchAria')} placeholder={t('drive.searchPlaceholder')} value={search} onChange={(event) => { setSearch(event.target.value); setSelected([]); }} /></label>}
+            {showListing && <label className="search"><Search size={17} /><input ref={searchBox} type="search" maxLength={200} aria-keyshortcuts="Control+k Meta+k" aria-label={t('drive.searchAria')} placeholder={t('drive.searchPlaceholder')} value={search} onChange={(event) => { changeSearch(event.target.value); setSelected([]); }} /><kbd>Ctrl K</kbd></label>}
             <TransferSummary transfers={transfers.transfers} open={() => router.push(drivePath('transfers'))} />
           </div>
         </div>
@@ -470,7 +552,12 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
       <div className="workspace-body">
         <header className="workspace-heading">
           <div>
-            {folderId && <Link className="text-button back" href={drivePath('files', path.at(-2)?.id)}><ArrowLeft size={16} /> {path.at(-2)?.name ?? t('drive.section.files')}</Link>}
+            {folderId && folderReady && <nav className="folder-trail" aria-label={t('drive.location')}>
+              <Link href={drivePath('files')}><ArrowLeft size={16} />{t('drive.section.files')}</Link>
+              {path.slice(0, -1).map(folder => <Link key={folder.id} href={drivePath('files', folder.id)}>
+                <ChevronRight size={14} /><span>{folder.name}</span>
+              </Link>)}
+            </nav>}
             <h1>{folderId
               ? (folderReady ? folderName : t(folderPath.isError ? 'drive.folderUnavailable' : 'drive.folderOpening'))
               : t(sections.find((item) => item.id === view)?.key ?? '')}</h1>
@@ -503,30 +590,19 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
           <div className="listing-tools">
             <span>{active.length ? t(active.length === 1 ? 'drive.selectedOne' : 'drive.selectedOther', { count: active.length }) : filter ? t('drive.resultsFor', { query: filter }) : t('drive.content')}</span>
             <div className="actions">
-              <select aria-label={t('drive.filterTypeAria')} value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setSelected([]); }}>
-                <option value="">{t('drive.filterTypeAll')}</option>
-                <option value="folder">{t('drive.folder')}</option>
-                <option value="file">{t('drive.filterFile')}</option>
-                <option value="image">{t('drive.filterImage')}</option>
-                <option value="video">{t('drive.filterVideo')}</option>
-                <option value="audio">{t('drive.filterAudio')}</option>
-              </select>
-              <select aria-label={t('drive.filterDateAria')} value={dateFilter} onChange={(event) => { setDateFilter(event.target.value); setSelected([]); }}>
-                <option value="">{t('drive.filterDateAny')}</option>
-                <option value="week">{t('drive.filterDateWeek')}</option>
-                <option value="month">{t('drive.filterDateMonth')}</option>
-                <option value="year">{t('drive.filterDateYear')}</option>
-              </select>
-              <select aria-label={t('drive.filterSizeAria')} value={sizeFilter} onChange={(event) => { setSizeFilter(event.target.value); setSelected([]); }}>
-                <option value="">{t('drive.filterSizeAny')}</option>
-                <option value="small">{t('drive.filterSizeSmall')}</option>
-                <option value="medium">{t('drive.filterSizeMedium')}</option>
-                <option value="large">{t('drive.filterSizeLarge')}</option>
-              </select>
-              {filters.active && <button type="button" className="text-button" onClick={() => { setTypeFilter(''); setDateFilter(''); setSizeFilter(''); }}>{t('drive.filterClear')}</button>}
-              <select aria-label={t('drive.sortAria')} value={sort} onChange={(event) => setSort(event.target.value)}>
-                <option value="name">{t('drive.sortName')}</option><option value="recent">{t('drive.sortRecent')}</option><option value="size">{t('drive.sortSize')}</option>
-              </select>
+              {compact ? <>
+                <button type="button" aria-haspopup="dialog" className="secondary" onClick={() => sheet.current?.showModal()}>
+                  <SlidersHorizontal size={16} /> {t('drive.filters')}{filterCount > 0 && <strong> ({filterCount})</strong>}
+                </button>
+                <dialog ref={sheet} className="filter-sheet" aria-labelledby="filter-title">
+                  <div className="dialog-inner stack">
+                    <h2 id="filter-title">{t('drive.filtersAndSort')}</h2>
+                    <button className="icon-button dialog-close" aria-label={t('drive.close')} onClick={() => sheet.current?.close()}><X size={18} /></button>
+                    {filterControls}
+                    <button className="primary" onClick={() => sheet.current?.close()}>{t('drive.showResults')}</button>
+                  </div>
+                </dialog>
+              </> : filterControls}
               <div className="view-toggle">
                 <button className="icon-button" aria-label={t('drive.viewList')} aria-pressed={layout === 'list'} onClick={() => setLayout('list')}><List size={17} /></button>
                 <button className="icon-button" aria-label={t('drive.viewGrid')} aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}><Grid2X2 size={16} /></button>
@@ -535,7 +611,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
           </div>
           {active.length > 0 && <div className="selection actions">
             <button type="button" className="icon-button" aria-label={t('drive.clearSelection')} title={t('drive.clearSelection')}
-              onClick={() => setSelected([])}><X size={17} /></button>
+              onClick={() => { anchor.current = undefined; setSelected([]); }}><X size={17} /></button>
             {!allSelected && <button type="button" className="icon-button" aria-label={t('drive.selectAll')} title={t('drive.selectAll')}
               onClick={() => setSelected(rows.map((row) => row.id))}><ListChecks size={17} /></button>}
             {(view === 'trash' ? ['restore', 'purge'] as const : ['rename', 'move', 'copy', 'share'] as const).map((action) => {
@@ -546,7 +622,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
                 aria-label={label} title={label} onClick={() => openOp(action, active)}><Icon size={17} /></button>;
             })}
             {view !== 'trash' && <button type="button" className="icon-button" aria-label={t('drive.moveToTrash')} title={t('drive.moveToTrash')}
-              onClick={() => void trash()}><Trash2 size={17} /></button>}
+              disabled={changingTrash} onClick={() => void trash()}><Trash2 size={17} /></button>}
             {view !== 'trash' && active.length === 1 && active[0].kind === 'file' && <a className="icon-button" href={content(active[0].id)}
               aria-label={t('drive.download')} title={t('drive.download')}><Download size={17} /></a>}
             {view !== 'trash' && active.length === 1 && active[0].kind === 'folder' && <a className="icon-button"
@@ -557,6 +633,17 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
               {active[0].hasIcon && <button type="button" className="icon-button" aria-label={t('drive.removeIcon')} title={t('drive.removeIcon')}
                 onClick={() => void removeIcon(active[0].id)}><ImageOff size={17} /></button>}
             </>}
+          </div>}
+          {(undoRows.length > 0 || trashError) && <div className="trash-notice actions">
+            {undoRows.length > 0 && <>
+              <span role="status">{t('drive.trashed')} · {undoRows.length}</span>
+              <button className="text-button" disabled={changingTrash} onClick={() => void undoTrash()}>
+                <RotateCcw size={16} />{t('drive.undo')}
+              </button>
+            </>}
+            <button className="icon-button" disabled={changingTrash} aria-label={t('drive.close')}
+              onClick={() => { setUndoRows([]); setTrashError(''); }}><X size={16} /></button>
+            {trashError && <p role="alert" className="error">{trashError}</p>}
           </div>}
           {entries.error && <p className="error" role="alert">{message(entries.error)}</p>}
           {entries.isPending && <div className="skeleton-list" aria-hidden="true">
@@ -581,16 +668,27 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
               return <article key={row.id}
                 className={[selected.includes(row.id) ? 'row-selected' : '', draggingId === row.id ? 'row-dragging' : '', dropFolderId === row.id ? 'row-drop' : ''].filter(Boolean).join(' ')}
                 draggable={view !== 'trash'}
+                onClickCapture={event => {
+                  if (event.shiftKey && event.target instanceof Element && event.target.closest('.entry-button')) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    toggleRow(row.id, true);
+                  }
+                }}
                 onDragStart={(event) => startRowDrag(event, row)}
                 onDragEnd={endRowDrag}
                 onDragOver={(event) => overFolder(event, row)}
                 onDragLeave={(event) => leaveFolder(event, row)}
                 onDrop={(event) => void dropOnFolder(event, row)}>
-                <input type="checkbox" aria-label={t('drive.selectAria', { name: row.name })} checked={selected.includes(row.id)} onChange={(event) =>
-                  setSelected(event.target.checked ? [...selected, row.id] : selected.filter((id) => id !== row.id))} />
+                <input type="checkbox" aria-label={t('drive.selectAria', { name: row.name })} checked={selected.includes(row.id)}
+                  onChange={event => toggleRow(row.id, event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey)} />
                 {row.kind === 'folder' && view !== 'trash'
                   ? <Link className="entry-button" href={drivePath('files', row.id)} prefetch={false}>{label}</Link>
                   : <button className="entry-button" onClick={() => openRow(row)} disabled={view === 'trash'}>{label}</button>}
+                {row.location != null && view === 'files' && <Link className="result-location"
+                  href={drivePath('files', row.parentId)} prefetch={false} title={row.location || t('drive.section.files')}>
+                  <Folder size={14} aria-hidden="true" /><span>{row.location || t('drive.section.files')}</span>
+                </Link>}
                 <time dateTime={row.updatedAt}>{new Date(row.updatedAt).toLocaleDateString(locale)}</time>
                 <RowMenu label={t('drive.rowActions')}>{rowActions(row)}</RowMenu>
               </article>;

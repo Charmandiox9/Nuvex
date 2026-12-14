@@ -1,5 +1,6 @@
 export type Entry = {
   id: string;
+  location?: string | null;
   parentId: string;
   name: string;
   kind: string;
