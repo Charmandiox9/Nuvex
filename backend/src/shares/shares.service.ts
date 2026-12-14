@@ -11,7 +11,7 @@ import { serializeEntry } from '../files/file-entry';
 import { FilesService } from '../files/files.service';
 import { QueueService } from '../queue/queue.service';
 import { Storage } from '../storage/storage';
-import type { ShareBody } from './shares.dto';
+import type { ShareBody, SharePageQuery } from './shares.dto';
 
 const guestCookie = 'nuvex_guest';
 const guestPath = (id: string) => '/api/v1/guest/' + id;
@@ -68,8 +68,21 @@ export class SharesService {
     });
   }
 
-  async list(ownerId: string) {
-    const rows = await this.db.client.share.findMany({ where: { ownerId }, orderBy: { createdAt: 'desc' }, take: 100 });
+  async list(ownerId: string, { status, cursor, limit }: SharePageQuery) {
+    const now = new Date();
+    const filters = {
+      active: { revokedAt: null, expiresAt: { gt: now }, remaining: { gt: 0 } },
+      exhausted: { revokedAt: null, expiresAt: { gt: now }, remaining: 0 },
+      expired: { revokedAt: null, expiresAt: { lte: now } },
+      revoked: { revokedAt: { not: null } },
+    };
+    const results = await this.db.client.share.findMany({
+      where: { ownerId, ...(status && filters[status]) },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1, ...(cursor && { cursor: { id: cursor }, skip: 1 }),
+    });
+    const rows = results.slice(0, limit);
+    if (!rows.length) return { items: [] };
     const [entries, redemptions] = await Promise.all([
       this.db.client.entry.findMany({
         where: { ownerId, id: { in: rows.map((row) => row.entryId) } },
@@ -82,7 +95,11 @@ export class SharesService {
     ]);
     const names = new Map(entries.map((row) => [row.id, row.name]));
     const last = new Map(redemptions.map((row) => [row.target, row._max.createdAt]));
-    return rows.map((row) => ({ ...safeShare(row), entryName: names.get(row.entryId), lastRedeemedAt: last.get(row.id) }));
+    const items = rows.map(row => ({
+      ...safeShare(row), entryName: names.get(row.entryId), lastRedeemedAt: last.get(row.id),
+      status: row.revokedAt ? 'revoked' : row.expiresAt <= now ? 'expired' : row.remaining === 0 ? 'exhausted' : 'active',
+    }));
+    return { items, nextCursor: results.length > limit ? rows.at(-1)?.id : undefined };
   }
 
   async redeem(id: string, code: string, req: Request, res: Response) {
@@ -128,7 +145,7 @@ export class SharesService {
   }
 
   async revoke(ownerId: string, id: string) {
-    await this.db.client.share.updateMany({ where: { id, ownerId }, data: { revokedAt: new Date() } });
+    await this.db.client.share.updateMany({ where: { id, ownerId, revokedAt: null }, data: { revokedAt: new Date() } });
   }
 
   async view(id: string, req: Request, entryId?: string, cursor?: string, limit?: number) {

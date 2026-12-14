@@ -1,8 +1,8 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Req, Res } from '@nestjs/common';
-import { ApiCookieAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBadRequestResponse, ApiOkResponse, ApiUnauthorizedResponse, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { AuthService } from '../auth/auth.service';
-import { RedeemBody, SendBody, ShareBody } from './shares.dto';
+import { RedeemBody, SendBody, ShareBody, SharePageQuery } from './shares.dto';
 import { SharesService } from './shares.service';
 
 @ApiTags('Enlaces')
@@ -13,7 +13,24 @@ export class ShareController {
 
   @Get()
   async list(@Req() req: Request) {
-    return this.shares.list((await this.auth.session(req)).ownerId);
+    return (await this.shares.list((await this.auth.session(req)).ownerId, { limit: 100 })).items;
+  }
+
+  @Get('page')
+  @ApiOkResponse({ description: 'Enlaces del propietario con estado, permisos y canjes. nextCursor se omite al final.', schema: {
+    type: 'object', required: ['items'], properties: {
+      items: { type: 'array', items: { type: 'object', properties: {
+        id: { type: 'string' }, entryId: { type: 'string' }, entryName: { type: 'string' },
+        status: { type: 'string', enum: ['active', 'expired', 'exhausted', 'revoked'] },
+        expiresAt: { type: 'string', format: 'date-time' }, allowDownload: { type: 'boolean' },
+        remaining: { type: 'integer' }, maxUses: { type: 'integer' }, lastRedeemedAt: { type: 'string', format: 'date-time', nullable: true },
+      } } }, nextCursor: { type: 'string', format: 'uuid' },
+    },
+  } })
+  @ApiBadRequestResponse({ description: 'Filtro o paginación inválidos.' })
+  @ApiUnauthorizedResponse({ description: 'Se requiere una sesión verificada.' })
+  async page(@Req() req: Request, @Query() query: SharePageQuery) {
+    return this.shares.list((await this.auth.session(req)).ownerId, query);
   }
 
   @Post()

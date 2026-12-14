@@ -168,6 +168,23 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
   await expect(trash.getByText('0 B', { exact: true })).toBeVisible();
   await expect(largest.getByRole('listitem').first()).toContainText('reintento.txt');
   await expect(quota.getByText(/^8 MB de /)).toBeVisible();
+  await navigation.getByRole('link', { name: 'Enlaces compartidos' }).click();
+  const status = page.getByLabel('Estado del enlace');
+  await status.selectOption('exhausted');
+  const shared = page.getByRole('article').filter({ hasText: 'renombrado.txt' });
+  await expect(shared).toContainText('Descarga permitida');
+  await shared.getByRole('button', { name: 'Revocar' }).click();
+  await shared.getByRole('button', { name: 'Cancelar' }).click();
+  await shared.getByRole('button', { name: 'Revocar' }).click();
+  await page.route('**/api/v1/shares/' + new URL(url).pathname.split('/').pop(), route =>
+    route.fulfill({ status: 503, json: { message: 'Error de prueba' } }), { times: 1 });
+  await shared.getByRole('button', { name: 'Revocar enlace' }).click();
+  await expect(shared.getByRole('alert')).toBeVisible();
+  await shared.getByRole('button', { name: 'Revocar enlace' }).click();
+  await expect(page.getByText('No hay enlaces con este estado.')).toBeVisible();
+  await status.selectOption('revoked');
+  await expect(shared).toContainText('Revocado');
+  await storageButton.click();
   const report = await page.request.get('/api/v1/storage/overview');
   expect(report.ok()).toBe(true);
   if ((await report.json()).volume) await expect(volume.getByText(/ libres$/)).toBeVisible();

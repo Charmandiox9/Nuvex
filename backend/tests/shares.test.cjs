@@ -46,6 +46,36 @@ suite('Enlaces compartidos: QR y envio', () => {
     if (app) await app.close();
   });
 
+  test('pagina más de 100 enlaces y separa los estados sin exponer códigos', async () => {
+    const ownerId = owner.id;
+    const entry = await database.entry.create({ data: { ownerId, name: 'Informes', kind: 'folder' } });
+    const createdAt = new Date();
+    const ids = Array.from({ length: 105 }, () => randomUUID()).sort().reverse();
+    await database.share.createMany({ data: ids.map((id, i) => ({
+      id, ownerId, entryId: entry.id, createdAt, maxUses: 1, remaining: i < 3 ? 0 : 1,
+      codeHash: randomUUID(), expiresAt: new Date(Date.now() + (i < 2 ? -60000 : 60000)),
+      revokedAt: i === 0 ? createdAt : null,
+    })) });
+    const url = prefix + '/shares/page';
+    await request(server).get(url).expect(401);
+    for (const query of ['limit=0', 'limit=101', 'status=other', 'cursor=invalid']) {
+      await client.get(url + '?' + query).expect(400);
+    }
+    const first = (await client.get(url + '?limit=100').expect(200)).body;
+    expect(first.items[0]).not.toHaveProperty('codeHash');
+    const last = (await client.get(url + '?cursor=' + first.nextCursor).expect(200)).body;
+    expect([...first.items, ...last.items].map(row => row.id)).toEqual(ids);
+    expect(last.nextCursor).toBeUndefined();
+    for (const [i, status] of ['revoked', 'expired', 'exhausted', 'active'].entries()) {
+      const { body } = await client.get(url + '?status=' + status).expect(200);
+      expect(body.items[0]).toMatchObject({ id: ids[i], status, entryName: 'Informes' });
+      expect(body.items.every(item => item.status === status)).toBe(true);
+    }
+    await write(client, 'delete', '/shares/' + ids[104]).expect(204);
+    expect((await client.get(url + '?status=revoked')).body.items.map(row => row.id)).toEqual([ids[0], ids[104]]);
+    expect((await client.get(prefix + '/shares')).body).toHaveLength(100);
+  });
+
   test('incluye QR en la creacion y valida el envio', async () => {
     const bytes = Buffer.from('documento');
     const upload = await write(client, 'post', '/uploads').send({ name: 'documento.txt', mime: 'text/plain', size: bytes.length, parentId: '', fingerprint: 'share' }).expect(201);

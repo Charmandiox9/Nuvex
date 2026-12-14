@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileJson, KeyRound, Languages, Link2, Monitor, Palette, RefreshCw, Trash2 } from 'lucide-react';
 import { sileo } from 'sileo';
 import { api } from '@/lib/api';
@@ -14,7 +14,8 @@ import type { Locale } from '@/i18n/catalogs';
 import { PasswordPanel, TwoFactorPanel } from './security';
 import { Audit } from './audit';
 
-type Link = { id: string; entryId: string; expiresAt: string; revokedAt?: string; remaining: number; maxUses: number; entryName?: string; lastRedeemedAt?: string };
+const linkStates = ['active', 'expired', 'exhausted', 'revoked'] as const;
+type Link = { status: typeof linkStates[number]; allowDownload: boolean; id: string; entryId: string; expiresAt: string; revokedAt?: string; remaining: number; maxUses: number; entryName?: string; lastRedeemedAt?: string };
 type Session = { id: string; current: boolean; createdAt: string; expiresAt: string };
 type ImportItem = { id: string; name?: string; url: string; state: string; error?: string };
 const date = (iso: string, locale: Locale) => new Date(iso).toLocaleString(locale);
@@ -24,26 +25,80 @@ const IMPORT_PAGE = 5;
 
 export function LinkPanel() {
   const { t, locale } = useI18n();
-  const links = useQuery({ queryKey: ['links'], queryFn: () => api<Link[]>('/shares') });
+  const cache = useQueryClient();
+  const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
-  const all = links.data ?? [];
+  const [confirmId, setConfirmId] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const links = useInfiniteQuery({
+    queryKey: ['links', status],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ limit: String(LINK_PAGE) });
+      if (status) params.set('status', status);
+      if (pageParam) params.set('cursor', pageParam);
+      return api<{ items: Link[]; nextCursor?: string }>('/shares/page?' + params);
+    },
+    getNextPageParam: last => last.nextCursor,
+    staleTime: 0,
+    refetchInterval: query => query.state.data?.pages.some(p => p.items.some(link =>
+      link.status === 'active' || link.status === 'exhausted')) ? 60_000 : false,
+  });
+  const all = links.data?.pages.flatMap(item => item.items) ?? [];
   const pages = pageCount(all.length, LINK_PAGE);
   const current = Math.min(page, pages);
   const rows = pageSlice(all, current, LINK_PAGE);
+  function resetConfirmation() {
+    setConfirmId('');
+    setError('');
+  }
+  async function selectPage(target: number) {
+    if (busy) return;
+    resetConfirmation();
+    if (target > pages && (await links.fetchNextPage()).isError) return;
+    setPage(target);
+  }
+  async function revoke(id: string) {
+    setBusy(true);
+    setError('');
+    try {
+      await api('/shares/' + id, 'DELETE');
+      resetConfirmation();
+      await cache.invalidateQueries({ queryKey: ['links'] });
+      sileo.success({ title: t('panel.linkRevoked') });
+    } catch (cause) { setError(message(cause)); }
+    finally { setBusy(false); }
+  }
   return <section className="panel">
     <h2><Link2 size={20} /> {t('panel.linksTitle')}</h2>
-    {links.error && <p className="error">{message(links.error)}</p>}
-    {links.data?.length === 0 && <p>{t('panel.linksEmpty')}</p>}
-    {rows.map((link) => <article className="transfer" key={link.id}>
-      <div><strong>{link.entryName ?? t('panel.sharedLink')}</strong><small>{link.revokedAt ? t('panel.revoked') : t('panel.expires', { date: date(link.expiresAt, locale) })} · {t('panel.usesLeft', { remaining: link.remaining, max: link.maxUses })}</small>
+    <label htmlFor="link-status">{t('panel.linkStatus')}</label>
+    <select id="link-status" value={status} disabled={busy} onChange={event => {
+      resetConfirmation(); setStatus(event.target.value); setPage(1);
+    }}>
+      <option value="">{t('panel.allLinks')}</option>
+      {linkStates.map(state => <option key={state} value={state}>{t('panel.' + state)}</option>)}
+    </select>
+    {links.isPending && <p role="status">{t('panel.loadingLinks')}</p>}
+    {links.error && <p className="error" role="alert">{message(links.error)} <button className="secondary" onClick={() => void links.refetch()}>{t('panel.retry')}</button></p>}
+    {links.isSuccess && !all.length && <p>{t(status ? 'panel.noMatchingLinks' : 'panel.linksEmpty')}</p>}
+    {rows.map(link => <article className="transfer" key={link.id}>
+      <div><strong>{link.entryName ?? t('panel.sharedLink')}</strong>
+        <small>{t('panel.' + link.status)} · {t(link.allowDownload ? 'panel.downloadAllowed' : 'panel.previewOnly')}</small>
+        <small>{t('panel.expires', { date: date(link.expiresAt, locale) })} · {t('panel.usesLeft', { remaining: link.remaining, max: link.maxUses })}</small>
         {link.lastRedeemedAt && <small>{t('panel.lastRedeem', { date: date(link.lastRedeemedAt, locale) })}</small>}
       </div>
-      {!link.revokedAt && <button className="secondary" onClick={async () => {
-        try { await api('/shares/' + link.id, 'DELETE'); await links.refetch(); sileo.success({ title: t('panel.linkRevoked') }); }
-        catch (error) { sileo.error({ title: message(error) }); }
-      }}>{t('panel.revoke')}</button>}
+      {confirmId === link.id ? <div className="stack">
+        <strong>{t('panel.confirmRevoke')}</strong>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="actions">
+          <button className="secondary" disabled={busy} onClick={resetConfirmation}>{t('panel.cancel')}</button>
+          <button className="primary" disabled={busy} onClick={() => void revoke(link.id)}>{t(busy ? 'panel.revoking' : 'panel.revokeNow')}</button>
+        </div>
+      </div> : (link.status === 'active' || link.status === 'exhausted') &&
+        <button className="secondary" disabled={busy} onClick={() => { setError(''); setConfirmId(link.id); }}>{t('panel.revoke')}</button>}
     </article>)}
-    <Pagination page={current} pages={pages} onSelect={setPage} />
+    <Pagination page={current} pages={pages} hasNext={links.hasNextPage} busy={busy || links.isFetchingNextPage} onSelect={target => void selectPage(target)} />
   </section>;
 }
 

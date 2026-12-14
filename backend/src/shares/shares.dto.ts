@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsBoolean, IsEmail, IsInt, IsOptional, IsString, Length, Max, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsIn, IsUUID, IsBoolean, IsEmail, IsInt, IsOptional, IsString, Length, Max, Min } from 'class-validator';
 
 export class ShareBody {
   @ApiProperty() @IsString() @Length(1, 36) entryId!: string;
@@ -14,4 +15,13 @@ export class RedeemBody {
 export class SendBody {
   @ApiProperty({ example: 'alguien@ejemplo.com' }) @IsEmail() @Length(3, 200) to!: string;
   @ApiProperty({ writeOnly: true }) @IsString() @Length(6, 64) code!: string;
+}
+
+export const shareStates = ['active', 'expired', 'exhausted', 'revoked'] as const;
+export class SharePageQuery {
+  @ApiProperty({ required: false, format: 'uuid' }) @IsOptional() @IsUUID() cursor?: string;
+  @ApiProperty({ required: false, minimum: 1, maximum: 100, default: 20 })
+  @Type(() => Number) @IsInt() @Min(1) @Max(100) limit = 20;
+  @ApiProperty({ required: false, enum: shareStates }) @IsOptional() @IsIn(shareStates)
+  status?: typeof shareStates[number];
 }
