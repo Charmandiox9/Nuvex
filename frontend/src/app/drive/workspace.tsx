@@ -325,6 +325,16 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     </>;
   }
 
+  async function applyBatch(action: 'move' | 'copy' | 'purge' | 'restore' | 'trash', targets: Entry[], parentId?: string) {
+    const { items } = await api<{ items: { id: string; status: number }[] }>('/entries/batch', 'POST', {
+      action, ids: targets.map(row => row.id), parentId, confirmed: action === 'purge',
+    });
+    const done = new Set(items.filter(item => item.status >= 200 && item.status < 300).map(item => item.id));
+    const failed = targets.filter(row => !done.has(row.id));
+    const error = failed.length ? t('drive.batchFailed', { count: failed.length, names: failed.map(row => row.name).join(', ') }) : '';
+    return { completed: targets.filter(row => done.has(row.id)), failed, error };
+  }
+
   async function perform(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!op) return;
@@ -352,6 +362,14 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
         }));
         void cache.invalidateQueries({ queryKey: ['links'] });
         return;
+      } else if (op.rows.length > 1 && op.name !== 'rename') {
+        const { failed, error } = await applyBatch(op.name, op.rows, choosingFolder ? destination : undefined);
+        if (failed.length) {
+          setOp({ ...op, rows: failed });
+          setSelected(failed.map(row => row.id));
+          setOperationError(error);
+          return;
+        }
       } else {
         for (const row of op.rows) {
           const path = '/entries/' + row.id;
@@ -414,9 +432,13 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     setChangingTrash(true);
     setTrashError('');
     try {
-      for (const row of targets) {
-        await api('/entries/' + row.id, 'DELETE');
-        moved.push(row);
+      if (targets.length > 1) {
+        const { completed, error } = await applyBatch('trash', targets);
+        moved.push(...completed);
+        setTrashError(error);
+      } else {
+        await api('/entries/' + targets[0].id, 'DELETE');
+        moved.push(targets[0]);
       }
     } catch (error) { setTrashError(message(error)); }
     finally {
@@ -427,11 +449,15 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     }
   }
   async function undoTrash() {
-    const pending = [...undoRows];
+    let pending = [...undoRows];
     setChangingTrash(true);
     setTrashError('');
     try {
-      while (pending.length) {
+      if (pending.length > 1) {
+        const { failed, error } = await applyBatch('restore', pending);
+        pending = failed;
+        if (error) { setTrashError(error); return; }
+      } else if (pending.length) {
         await api('/entries/' + pending[0].id + '/restore', 'POST', {});
         pending.shift();
       }

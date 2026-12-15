@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsBoolean, IsInt, IsString, Length, Max, Min, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsUUID, IsBoolean, IsInt, IsString, Length, Max, Min, ValidateIf } from 'class-validator';
 import { maxFileSize, partSize } from '../storage/storage';
 
 export class FolderBody {
@@ -17,6 +17,16 @@ export class ChangeBody {
   @ApiProperty({ required: false }) @ValidateIf((_object, value) => value !== undefined) @IsString() @Length(0, 36) parentId?: string;
   @ApiProperty({ required: false }) @IsBoolean() overwrite = false;
 }
+const batchActions = ['trash', 'restore', 'move', 'copy', 'purge'] as const;
+export class BatchBody {
+  @ApiProperty({ enum: batchActions }) @IsIn(batchActions) action!: typeof batchActions[number];
+  @ApiProperty({ type: [String], minItems: 1, maxItems: 24, uniqueItems: true })
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(24) @ArrayUnique() @IsUUID('4', { each: true }) ids!: string[];
+  @ApiProperty({ required: false }) @ValidateIf((_object, value) => value !== undefined)
+  @IsString() @Length(0, 36) parentId?: string;
+  @ApiProperty({ required: false }) @IsBoolean() confirmed = false;
+}
+
 export class ConfirmBody {
   @ApiProperty() @IsBoolean() confirmed!: boolean;
 }

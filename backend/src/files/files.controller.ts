@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query
 import { ApiBody, ApiConsumes, ApiCookieAuth, ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiResponse, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { AuthService } from '../auth/auth.service';
-import { ChangeBody, ConfirmBody, FolderBody, StorageOverview, UploadBody, UploadCreated } from './files.dto';
+import { BatchBody, ChangeBody, ConfirmBody, FolderBody, StorageOverview, UploadBody, UploadCreated } from './files.dto';
 import { FilesService } from './files.service';
 
 @ApiTags('Archivos')
@@ -33,6 +33,19 @@ export class FileController {
   @Post('folders/ensure')
   async ensureFolder(@Req() req: Request, @Body() body: FolderBody) {
     return this.files.folderCreate(await this.owner(req), body, true);
+  }
+
+  @Post('entries/batch') @HttpCode(200)
+  @ApiOkResponse({ description: 'Un resultado por elemento en el orden recibido.', schema: {
+    type: 'object', properties: { items: { type: 'array', items: { type: 'object', properties: {
+      id: { type: 'string' }, status: { type: 'integer' },
+    } } } },
+  } })
+  @ApiResponse({ status: 400, description: 'Lote, destino o confirmación inválidos.' })
+  @ApiResponse({ status: 403, description: 'Se requiere confirmación reciente para borrar definitivamente.' })
+  async batch(@Req() req: Request, @Body() body: BatchBody) {
+    const session = body.action === 'purge' ? await this.auth.recentSession(req) : await this.auth.session(req);
+    return this.files.batch(session.ownerId, body);
   }
 
   @Patch('entries/:id')

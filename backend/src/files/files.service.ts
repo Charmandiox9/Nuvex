@@ -14,7 +14,7 @@ import { InvalidOriginalRange } from '../storage/jpeg-xl';
 import { partSize, quotaBytes, Storage } from '../storage/storage';
 import { recentStorageVolume, storageVolumeKey } from '../storage/volume';
 import { cleanName, mediaKind, serializeEntry } from './file-entry';
-import type { ChangeBody, FolderBody, StorageOverview, UploadBody } from './files.dto';
+import type { BatchBody, ChangeBody, FolderBody, StorageOverview, UploadBody } from './files.dto';
 
 type Db = Database['client'] | Prisma.TransactionClient;
 type Destination = { ownerId: string; parentId: string; name: string };
@@ -240,7 +240,7 @@ export class FilesService {
       originals.push(row);
       if (originals.length > 500) throw new BadRequestException('Copia hasta 500 elementos por operación.');
       if (row.kind === 'folder') {
-        const children = await db.entry.findMany({ where: { ownerId, parentId: row.id, trashedAt: null } });
+        const children = await db.entry.findMany({ where: { ownerId, parentId: row.id, trashedAt: null }, take: 501 - originals.length });
         for (const child of children) await collect(db, child);
       }
     }
@@ -276,6 +276,29 @@ export class FilesService {
     await Promise.allSettled(originals.filter((row) => mediaKind(row.mime)).map((row) =>
       this.queue.enqueue('preview', remap.get(row.id)!)));
     return serializeEntry(await this.entry(ownerId, remap.get(id)!));
+  }
+
+  async batch(ownerId: string, body: BatchBody) {
+    const { action, ids, parentId } = body;
+    if ((action === 'move' || action === 'copy') && parentId === undefined) {
+      throw new BadRequestException('Elige la carpeta de destino.');
+    }
+    if (action === 'purge' && !body.confirmed) throw new BadRequestException('Confirma el borrado definitivo.');
+    const items: { id: string; status: number }[] = [];
+    // Sequential work bounds storage pressure. Each operation retains its own transaction.
+    for (const id of ids) {
+      try {
+        const changes = { parentId, overwrite: false };
+        if (action === 'trash') await this.trash(ownerId, id);
+        else if (action === 'purge') await this.remove(ownerId, id, true);
+        else if (action === 'copy') await this.copy(ownerId, id, changes);
+        else await this.update(ownerId, id, changes, action === 'restore');
+        items.push({ id, status: action === 'purge' ? 202 : 200 });
+      } catch (error) {
+        items.push({ id, status: error instanceof HttpException ? error.getStatus() : 500 });
+      }
+    }
+    return { items };
   }
 
   async trash(ownerId: string, id: string) {
