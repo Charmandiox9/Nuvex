@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { ArrowUpFromLine, RotateCcw, Search, X } from 'lucide-react';
+import { ArrowUpFromLine, FileJson, RotateCcw, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Pagination, pageCount, pageSlice } from '@/components/pagination';
 import { formatBytes } from '@/lib/format';
@@ -72,7 +72,12 @@ export function Transfers({ transfers, cancel, retry, skip }: {
   </section>;
 }
 
-export function TransferSummary({ transfers, open }: { transfers: Transfer[]; open: () => void }) {
+export function TransferSummary({ transfers, open, activeImports = 0, openImports }: {
+  transfers: Transfer[];
+  open: () => void;
+  activeImports?: number;
+  openImports?: () => void;
+}) {
   const { t } = useI18n();
   const queued = transfers.filter(({ state }) => state === 'queued').length;
   const active = transfers.filter(({ state }) => ['verifying', 'uploading', 'finishing'].includes(state)).length;
@@ -84,6 +89,9 @@ export function TransferSummary({ transfers, open }: { transfers: Transfer[]; op
     <span className="sr-only" role="status">{transfers.length > 0 && (summary || t('transfers.idle'))}</span>
     {transfers.length > 0 && <button type="button" className="secondary transfer-summary" aria-label={`${t('transfers.open')}. ${label}`} onClick={open}>
       <ArrowUpFromLine size={16} aria-hidden="true" /> {label}
+    </button>}
+    {activeImports > 0 && openImports && <button type="button" className="secondary transfer-summary" onClick={openImports}>
+      <FileJson size={16} aria-hidden="true" /> {t('transfers.importsActive', { count: activeImports })}
     </button>}
   </>;
 }

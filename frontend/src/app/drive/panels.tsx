@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileJson, KeyRound, Languages, Link2, Monitor, Palette, RefreshCw, Trash2 } from 'lucide-react';
+import { FileJson, KeyRound, Languages, Link2, Monitor, Palette, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { sileo } from 'sileo';
 import { api } from '@/lib/api';
 import { message } from '@/lib/format';
@@ -10,6 +10,7 @@ import { useI18n } from '@/i18n/provider';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { LanguageToggle } from '@/components/language-toggle';
 import { Pagination, pageCount, pageSlice } from '@/components/pagination';
+import { Skeleton } from '@/components/skeleton';
 import type { Locale } from '@/i18n/catalogs';
 import { BulkRevoke, PasswordPanel, TwoFactorPanel } from './security';
 import { Audit } from './audit';
@@ -68,6 +69,7 @@ export function LinkPanel() {
       await api('/shares/' + id, 'DELETE');
       resetConfirmation();
       await cache.invalidateQueries({ queryKey: ['links'] });
+      void cache.invalidateQueries({ queryKey: ['active-shares'] });
       void cache.invalidateQueries({ queryKey: ['audit'] });
       sileo.success({ title: t('panel.linkRevoked') });
     } catch (cause) { setError(message(cause)); }
@@ -83,7 +85,10 @@ export function LinkPanel() {
       <option value="">{t('panel.allLinks')}</option>
       {linkStates.map(state => <option key={state} value={state}>{t('panel.' + state)}</option>)}
     </select>
-    {links.isPending && <p role="status">{t('panel.loadingLinks')}</p>}
+    {links.isPending && <div className="stack" role="status" aria-label={t('panel.loadingLinks')}>
+      <Skeleton width="62%" height={15} />
+      <Skeleton width="48%" height={13} />
+    </div>}
     {links.error && <p className="error" role="alert">{message(links.error)} <button className="secondary" onClick={() => void links.refetch()}>{t('panel.retry')}</button></p>}
     {links.isSuccess && !all.length && <p>{t(status ? 'panel.noMatchingLinks' : 'panel.linksEmpty')}</p>}
     {rows.map(link => <article className="transfer" key={link.id}>
@@ -113,19 +118,25 @@ export function Settings() {
   const deepseek = useQuery({ queryKey: ['deepseek'], queryFn: () => api<{ configured: boolean }>('/imports/deepseek') });
   const [key, setKey] = useState('');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState(false);
   const [sessionPage, setSessionPage] = useState(1);
   const sessionRows = sessions.data ?? [];
   const sessionPages = pageCount(sessionRows.length, SESSION_PAGE);
   const currentSession = Math.min(sessionPage, sessionPages);
   const visibleSessions = pageSlice(sessionRows, currentSession, SESSION_PAGE);
   async function action(path: string, method: string, payload?: unknown) {
+    if (busy) return;
     setError('');
+    setBusy(true);
     try {
       await api(path, method, payload);
       setKey('');
+      setConfirmDeleteKey(false);
       sileo.success({ title: t('panel.done') });
       await Promise.all([sessions.refetch(), deepseek.refetch(), cache.invalidateQueries({ queryKey: ['audit'] })]);
     } catch (error) { setError(message(error)); }
+    finally { setBusy(false); }
   }
   return <>
     {error && <p className="error" role="alert">{error}</p>}
@@ -161,11 +172,14 @@ export function Settings() {
         <p>{deepseek.data?.configured ? t('panel.deepseekOn') : t('panel.deepseekOff')}</p>
         <form className="settings-form" onSubmit={(event) => { event.preventDefault(); void action('/imports/deepseek', 'PUT', { key }); }}>
           <label htmlFor="deepseek-key">{t('panel.apiKey')}</label>
-          <input id="deepseek-key" type="password" value={key} onChange={(event) => setKey(event.target.value)} minLength={10} maxLength={250} required autoComplete="off" />
-          <button className="primary">{deepseek.data?.configured ? t('panel.replaceKey') : t('panel.saveKey')}</button>
+          <input id="deepseek-key" type="password" value={key} disabled={busy} onChange={(event) => setKey(event.target.value)} minLength={10} maxLength={250} required autoComplete="off" />
+          <button className="primary" disabled={busy}>{deepseek.data?.configured ? t('panel.replaceKey') : t('panel.saveKey')}</button>
           {deepseek.data?.configured && <>
-            <button type="button" className="secondary" onClick={() => action('/imports/deepseek/test', 'POST')}>{t('panel.test')}</button>
-            <button type="button" className="icon-button" aria-label={t('panel.deleteKey')} onClick={() => action('/imports/deepseek', 'DELETE')}><Trash2 size={17} /></button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => action('/imports/deepseek/test', 'POST')}>{t('panel.test')}</button>
+            {confirmDeleteKey ? <div className="actions">
+              <button type="button" className="secondary" disabled={busy} onClick={() => setConfirmDeleteKey(false)}>{t('panel.cancel')}</button>
+              <button type="button" className="danger" disabled={busy} onClick={() => action('/imports/deepseek', 'DELETE')}>{t('panel.deleteKey')}</button>
+            </div> : <button type="button" className="icon-button" disabled={busy} aria-label={t('panel.deleteKey')} title={t('panel.deleteKey')} onClick={() => setConfirmDeleteKey(true)}><Trash2 size={17} /></button>}
           </>}
         </form>
       </section>
@@ -176,6 +190,7 @@ export function Settings() {
 type Candidate = { url: string; name: string; checked: boolean; kind?: string };
 export function Imports({ parentId, folderName }: { parentId: string; folderName: string }) {
   const { t } = useI18n();
+  const jsonPicker = useRef<HTMLInputElement>(null);
   const [json, setJson] = useState('');
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [destinationId, setDestinationId] = useState(parentId);
@@ -230,22 +245,38 @@ export function Imports({ parentId, folderName }: { parentId: string; folderName
       if (!result.urls.length) setError(t('panel.noValidLinks'));
     });
   }
+  function loadJsonFile(file: File | undefined) {
+    if (!file) return;
+    void run(async () => {
+      if (file.size > 512_000) throw new Error(t('panel.jsonTooBig'));
+      setJson(await file.text()); setCandidates([]); setShowConsent(false);
+    });
+  }
   return <>
     <section className="panel">
       <h2><FileJson size={20} /> {t('panel.importTitle')}</h2>
-      <ImportDestination initialId={parentId} selectedName={destinationName}
+      <ImportDestination initialId={parentId} selectedId={destinationId} selectedName={destinationName}
         onSelect={(id, name) => { setDestinationId(id); setDestinationName(name); }} />
       <form onSubmit={inspect} className="stack">
         <label htmlFor="import-json">{t('panel.jsonContent')}</label>
-        <textarea id="import-json" rows={5} required value={json} onChange={(event) => { setJson(event.target.value); setShowConsent(false); setCandidates([]); }} placeholder={'{ "foto": "https://ejemplo.com/foto.jpg" }'} />
-        <input type="file" accept=".json,application/json" aria-label={t('panel.openJson')} onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          if (file) void run(async () => {
-            if (file.size > 512_000) throw new Error(t('panel.jsonTooBig'));
-            setJson(await file.text()); setCandidates([]); setShowConsent(false);
-          });
+        <textarea id="import-json" rows={5} required value={json}
+          onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
+          onDrop={(event) => {
+            const file = event.dataTransfer.files?.[0];
+            if (!file) return;
+            event.preventDefault();
+            loadJsonFile(file);
+          }}
+          onChange={(event) => { setJson(event.target.value); setShowConsent(false); setCandidates([]); }}
+          placeholder={'{ "foto": "https://ejemplo.com/foto.jpg" }'} />
+        <input ref={jsonPicker} type="file" hidden accept=".json,application/json" aria-label={t('panel.openJson')} onChange={(event) => {
+          loadJsonFile(event.currentTarget.files?.[0]);
+          event.currentTarget.value = '';
         }} />
-        <button className="secondary" disabled={busy}>{t('panel.findLinks')}</button>
+        <div className="import-json-actions">
+          <button type="button" className="secondary" disabled={busy} onClick={() => jsonPicker.current?.click()}><Upload size={16} /> {t('panel.openJson')}</button>
+          <button className="secondary" disabled={busy}>{t('panel.findLinks')}</button>
+        </div>
       </form>
       {error && <p className="error" role="alert">{error}</p>}
       {candidates.length > 0 && <div className="candidate-list">

@@ -7,14 +7,16 @@ import { api, gql } from '@/lib/api';
 import { message } from '@/lib/format';
 import { useI18n } from '@/i18n/provider';
 import { Pagination } from '@/components/pagination';
+import { Skeleton } from '@/components/skeleton';
 import { destinationQuery, folderPathQuery } from '@/graphql/entries';
 import type { Entry, Page } from '@/types/entry';
 import './imports.css';
 
 const pickerPageSize = 24;
 
-export function ImportDestination({ initialId, selectedName, onSelect }: {
+export function ImportDestination({ initialId, selectedId, selectedName, onSelect }: {
   initialId: string;
+  selectedId: string;
   selectedName: string;
   onSelect: (id: string, name: string) => void;
 }) {
@@ -94,7 +96,10 @@ export function ImportDestination({ initialId, selectedName, onSelect }: {
         <h3 id="import-destination-title">{t('importUi.destination')}</h3>
         <p>{t('importUi.destinationHint')}</p>
       </div>
-    <span className="import-selected-destination">{selectedName}</span>
+      <div className="import-destination-badge">
+        <small>{t('importUi.savingTo')}</small>
+        <span className="import-selected-destination">{selectedName}</span>
+      </div>
     </div>
     <nav className="import-folder-path" aria-label={t('importUi.folderPath')}>
       <button type="button" className="text-button" onClick={() => navigate()}><Home size={15} /> {t('drive.section.files')}</button>
@@ -106,11 +111,19 @@ export function ImportDestination({ initialId, selectedName, onSelect }: {
     <div className="import-folder-browser">
       <div className="import-folder-browser-heading">
         <strong><Folder size={16} /> {currentName}</strong>
-        <button type="button" className="secondary" disabled={!destinationReady} onClick={() => onSelect(currentId, currentName)}>
+        <button type="button"
+          className={destinationReady && currentId !== selectedId ? 'primary' : 'secondary'}
+          aria-pressed={currentId === selectedId}
+          disabled={!destinationReady}
+          onClick={() => onSelect(currentId, currentName)}>
           {t('importUi.chooseDestination')}
         </button>
       </div>
-      {folderPath.isLoading && initialId && !destinationReady && <p role="status">{t('importUi.loading')}</p>}
+      {((folderPath.isLoading && initialId && !destinationReady) || entries.isLoading) && <div className="import-folder-skeleton" role="status" aria-label={t('importUi.loading')}>
+        <Skeleton width="42%" height={14} />
+        <Skeleton width="58%" height={14} />
+        <Skeleton width="35%" height={14} />
+      </div>}
       {folderPath.error && !destinationReady && <p role="alert" className="error">{t('importUi.destinationLoadFailed')} {message(folderPath.error)}</p>}
       {entries.error && <p role="alert" className="error">{message(entries.error)}</p>}
       {rows.length === 0 && !entries.isLoading

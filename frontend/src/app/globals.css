@@ -166,6 +166,17 @@ progress::-moz-progress-bar { background: var(--accent); }
 .view-toggle { display: inline-flex; gap: 3px; }
 .view-toggle .icon-button[aria-pressed=true] { background: var(--raised); color: var(--accent); border-color: #526452; }
 .selection { padding: 10px; margin-bottom: 13px; border: 1px solid var(--line); background: var(--sidebar); border-radius: 10px; }
+.selection-chip { min-height: 38px; padding: 6px 11px; font-size: 13px; white-space: nowrap; }
+.entry-shared { display: inline-flex; align-items: center; margin-left: 6px; padding: 2px; border-radius: 5px; color: var(--accent); vertical-align: middle; }
+.entry-shared:hover { background: var(--surface); }
+.row-quick-actions { display: none; }
+@media (min-width: 1000px) {
+  .row-quick-actions { display: inline-flex; gap: 4px; opacity: 0; transition: opacity .15s ease; }
+  .list-view article:hover .row-quick-actions,
+  .list-view article:focus-within .row-quick-actions { opacity: 1; }
+  .row-quick-actions .icon-button { min-width: 32px; min-height: 32px; padding: 6px; }
+}
+@media (pointer: coarse) { .search kbd { display: none; } }
 .entries { display: grid; }
 .entries article { display: flex; align-items: center; gap: 13px; min-width: 0; border: 1px solid var(--line); background: var(--sidebar); padding: 9px 13px; }
 .entries article:hover, .entries .row-selected { background: var(--surface); }
@@ -326,10 +337,14 @@ dialog::backdrop { background: #080d08b9; }
 .dialog-close { position: absolute; top: 16px; right: 16px; }
 .folder-picker { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; max-height: 220px; overflow: auto; }
 .folder-picker .secondary { justify-content: flex-start; }
-.preview { display: grid; gap: 10px; }
+.preview { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--canvas); }
+.preview-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.preview-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .preview img, .preview video { width: 100%; object-fit: contain; max-height: 58svh; border-radius: 8px; background: #080c08; }
+.preview audio { width: 100%; }
 .guest-panel { max-width: 690px; }
 .guest-panel h1 { overflow-wrap: anywhere; }
+.guest-thumb { width: 32px; height: 32px; border-radius: 6px; object-fit: cover; flex: none; background: var(--surface); }
 @media (max-width: 850px) {
   .login { grid-template-columns: 1fr; }
   .login-side { padding: 16px; }

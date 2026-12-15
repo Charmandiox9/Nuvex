@@ -6,7 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { animate, stagger } from 'animejs';
 import {
-  Film, ArrowLeft, ArrowUpFromLine, ChevronRight, Copy, Download, Eye, FileJson, Folder, FolderInput, FolderPlus,
+  Film, ArrowLeft, ArrowUpFromLine, ChevronRight, Copy, Download, Eye, FileJson, FilePlus2, Folder, FolderInput, FolderPlus, FolderUp,
   Grid2X2, HardDrive, Image as ImageIcon, ImageOff, Images, Link2, List, ListChecks, LogOut, PanelLeftClose,
   PanelLeftOpen, Pencil, RotateCcw, Search, SlidersHorizontal, Settings as SettingsIcon, Trash2, X, type LucideIcon,
 } from 'lucide-react';
@@ -19,7 +19,7 @@ import type { Entry, Page } from '@/types/entry';
 import { Brand } from '@/components/brand';
 import { FileVisual } from '@/components/file-visual';
 import { Skeleton } from '@/components/skeleton';
-import { MediaViewer } from '@/components/media-viewer';
+import { isPdfPreviewable, isTextPreviewable, MediaViewer } from '@/components/media-viewer';
 import { Pagination } from '@/components/pagination';
 import { RowMenu } from '@/components/row-menu';
 import { Imports, LinkPanel, Settings } from './panels';
@@ -42,20 +42,21 @@ const sections = [
   { id: 'storage', key: 'drive.storage', icon: HardDrive },
   { id: 'settings', key: 'drive.section.settings', icon: SettingsIcon },
 ] as const satisfies readonly { id: DriveView; key: string; icon: LucideIcon }[];
-type Operation = 'folder' | 'rename' | 'move' | 'copy' | 'restore' | 'purge' | 'share';
+type Operation = 'folder' | 'note' | 'rename' | 'move' | 'copy' | 'restore' | 'purge' | 'share';
+type ActiveShare = { id: string; entryId: string; expiresAt: string; remaining: number; maxUses: number; allowDownload: boolean };
 const operationKeys: Record<Operation, string> = {
-  folder: 'drive.op.folder', rename: 'drive.op.rename', move: 'drive.op.move', copy: 'drive.op.copy',
+  folder: 'drive.op.folder', note: 'drive.op.note', rename: 'drive.op.rename', move: 'drive.op.move', copy: 'drive.op.copy',
   restore: 'drive.op.restore', purge: 'drive.op.purge', share: 'drive.op.share',
 };
 const operationIcons: Record<Operation, LucideIcon> = {
-  folder: FolderPlus, rename: Pencil, move: FolderInput, copy: Copy,
+  folder: FolderPlus, note: FilePlus2, rename: Pencil, move: FolderInput, copy: Copy,
   restore: RotateCcw, purge: Trash2, share: Link2,
 };
 const isProcessing = (entry: Entry) => ['queued', 'processing'].includes(entry.mediaStatus);
 const PAGE_SIZE = 24;
 const isViewableMedia = (row: Entry) => {
   if (row.kind !== 'file') return false;
-  if (row.mime.startsWith('audio/')) return true;
+  if (row.mime.startsWith('audio/') || isTextPreviewable(row) || isPdfPreviewable(row)) return true;
   return (row.mime.startsWith('image/') || row.mime.startsWith('video/')) && (row.mediaStatus === 'ready' || row.hasPreview);
 };
 
@@ -103,6 +104,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   const [preview, setPreview] = useState<Entry>();
   const [viewerId, setViewerId] = useState<string>();
   const [op, setOp] = useState<{ name: Operation; rows: Entry[] }>();
+  const [inspectShareRow, setInspectShareRow] = useState<Entry>();
   const [share, setShare] = useState<{ id: string; code: string; path: string; qr?: string }>();
   const [sending, setSending] = useState(false);
   const [iconTarget, setIconTarget] = useState<string>();
@@ -175,6 +177,20 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     refetchInterval: query => query.state.data?.pages.some(page => page.items.some(isProcessing)) ? 4500 : 60_000,
   });
   const quota = useQuery({ queryKey: ['quota'], queryFn: () => api<{ used: string; quota: string }>('/quota'), enabled: Boolean(me.data) });
+  const activeShares = useQuery({
+    queryKey: ['active-shares'],
+    queryFn: () => api<{ items: ActiveShare[] }>('/shares/page?status=active&limit=100'),
+    enabled: Boolean(me.data && view === 'files'),
+  });
+  const sharedIds = useMemo(() => new Set(activeShares.data?.items.map(item => item.entryId) ?? []), [activeShares.data]);
+  const importJobs = useQuery({
+    queryKey: ['imports'],
+    queryFn: () => api<{ state: string }[]>('/imports'),
+    enabled: Boolean(me.data),
+    refetchInterval: query => query.state.data?.some(item => ['queued', 'processing'].includes(item.state)) ? 4000 : false,
+  });
+  const activeImports = (importJobs.data ?? []).filter(item => ['queued', 'processing'].includes(item.state)).length;
+  const [shareHours, setShareHours] = useState(24);
   const previewDetails = useQuery({
     queryKey: ['preview', preview?.id],
     queryFn: () => gql<{ entry: Entry }>(previewQuery, { id: preview!.id }).then((data) => data.entry),
@@ -198,7 +214,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
 
   useEffect(() => {
     setUndoRows([]); setTrashError('');
-    setViewerId(undefined); setPreview(undefined); setOp(undefined); setShare(undefined);
+    setViewerId(undefined); setPreview(undefined); setOp(undefined); setInspectShareRow(undefined); setShare(undefined);
     setOperationError(''); setSuggested('');
   }, [view, folderId]);
   useEffect(() => {
@@ -223,10 +239,10 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   }, [view, layout, parentId, page, entries.data]);
   useEffect(() => {
     if (!dialog.current) return;
-    if (op || preview) {
+    if (op || preview || inspectShareRow) {
       if (!dialog.current.open) dialog.current.showModal();
     } else if (dialog.current.open) dialog.current.close();
-  }, [op, preview]);
+  }, [op, preview, inspectShareRow]);
 
   const refresh = () => {
     void cache.invalidateQueries({ queryKey: ['audit'] });
@@ -247,13 +263,15 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   const allSelected = rows.length > 0 && rows.every((row) => selected.includes(row.id));
   const detail = previewDetails.data ?? preview;
   const busyMedia = detail && isProcessing(detail);
-  const clearDialog = () => { setOp(undefined); setPreview(undefined); setShare(undefined); setOperationError(''); setSuggested(''); };
+  const clearDialog = () => { setOp(undefined); setPreview(undefined); setInspectShareRow(undefined); setShare(undefined); setOperationError(''); setSuggested(''); };
   function openOp(name: Operation, rows: Entry[] = []) {
+    setInspectShareRow(undefined);
     setMovePath(name === 'restore' ? [] : path);
     setRestoreOriginal(true);
     setSuggested('');
     setOperationError('');
     setNeedsPassword(false);
+    setShareHours(24);
     setOp({ name, rows });
   }
   async function goToPage(target: number) {
@@ -358,6 +376,13 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
         const created = await api<Entry>('/folders', 'POST', { name, parentId });
         const icon = input.get('icon');
         if (icon instanceof File && icon.size) await api('/entries/' + created.id + '/icon', 'POST', icon);
+      } else if (op.name === 'note') {
+        const trimmed = name.trim();
+        const fileName = trimmed.includes('.') ? trimmed : `${trimmed}.md`;
+        const file = new File([String(input.get('content') ?? '')], fileName, { type: 'text/markdown' });
+        transfers.add([file], parentId);
+        clearDialog();
+        return;
       }
       else if (op.name === 'share') {
         setShare(await api<{ id: string; code: string; path: string; qr?: string }>('/shares', 'POST', {
@@ -366,6 +391,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
           maxDownloads: input.get('maxDownloads') ? Number(input.get('maxDownloads')) : undefined,
         }));
         void cache.invalidateQueries({ queryKey: ['links'] });
+        void cache.invalidateQueries({ queryKey: ['active-shares'] });
         return;
       } else if (op.rows.length > 1 && op.name !== 'rename') {
         const { failed, error } = await applyBatch(op.name, op.rows, choosingFolder ? destination : undefined);
@@ -559,6 +585,51 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     </select>
   </>;
 
+  useEffect(() => {
+    if (!showListing || !folderReady || !rows.length) return;
+    function onListingKey(event: KeyboardEvent) {
+      if (document.querySelector('dialog[open]') || viewerId) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('input:not([type="checkbox"]), textarea, select, [contenteditable="true"], [role="menu"]')) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+        event.preventDefault();
+        setSelected(rows.map(row => row.id));
+        return;
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const delta = event.key === 'ArrowDown' ? 1 : -1;
+        const currentIdx = active.length ? rows.findIndex(row => row.id === active[active.length - 1].id) : -1;
+        const nextIdx = currentIdx < 0 ? (delta > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, currentIdx + delta));
+        const nextRow = rows[nextIdx];
+        if (nextRow) { anchor.current = nextRow.id; setSelected([nextRow.id]); }
+        return;
+      }
+      if (event.key === 'F2' && view !== 'trash' && active.length === 1) {
+        event.preventDefault();
+        openOp('rename', active);
+        return;
+      }
+      if ((event.key === 'Delete' || event.key === 'Backspace') && view !== 'trash' && active.length > 0 && !changingTrash) {
+        event.preventDefault();
+        void trash();
+        return;
+      }
+      if (event.key === 'Enter' && active.length === 1 && !target?.closest('a, button')) {
+        const [item] = active;
+        if (item.kind === 'folder' && view !== 'trash') {
+          event.preventDefault();
+          router.push(drivePath('files', item.id));
+        } else if (view !== 'trash') {
+          event.preventDefault();
+          openRow(item);
+        }
+      }
+    }
+    window.addEventListener('keydown', onListingKey);
+    return () => window.removeEventListener('keydown', onListingKey);
+  }, [active, changingTrash, folderReady, router, rows, showListing, view, viewerId]);
+
   return <main className={'drive' + (sidebarOpen ? '' : ' sidebar-collapsed')}>
     <aside className="sidebar">
       <Link href={drivePath('files')} className="brand-button"><Brand /></Link>
@@ -590,9 +661,10 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
             <div className="breadcrumbs"><span>Drive</span><ChevronRight size={14} /><span>{t(sections.find((item) => item.id === view)?.key ?? '')}</span></div>
           </div>
           <div className="topbar-tools">
-            {showListing && <label className="search"><Search size={17} /><input ref={searchBox} type="search" maxLength={200} aria-keyshortcuts="Control+k Meta+k" aria-label={t('drive.searchAria')} placeholder={t('drive.searchPlaceholder')} value={search} onChange={(event) => { changeSearch(event.target.value); setSelected([]); }} /><kbd>Ctrl K</kbd></label>}
+            {showListing && <label className="search"><Search size={17} /><input ref={searchBox} type="search" maxLength={200} aria-keyshortcuts="Control+k Meta+k" aria-label={t('drive.searchAria')} placeholder={t('drive.searchPlaceholder')} value={search} onChange={(event) => { changeSearch(event.target.value); setSelected([]); }} /><kbd suppressHydrationWarning>{typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K'}</kbd></label>}
             {view === 'files' && <SearchAssistant apply={applyFilters} />}
-            <TransferSummary transfers={transfers.transfers} open={() => router.push(drivePath('transfers'))} />
+            <TransferSummary transfers={transfers.transfers} open={() => router.push(drivePath('transfers'))}
+              activeImports={activeImports} openImports={() => router.push(drivePath('imports'))} />
           </div>
         </div>
       </header>
@@ -611,8 +683,9 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
           </div>
           <div className="actions">
             {view === 'files' && folderReady && <>
+              <button className="secondary" onClick={() => openOp('note')}><FilePlus2 size={17} /> {t('drive.op.note')}</button>
               <button className="secondary" onClick={() => openOp('folder')}><FolderPlus size={17} /> {t('drive.op.folder')}</button>
-              <button className="secondary" onClick={() => folderPicker.current?.click()}>{t('drive.uploadFolder')}</button>
+              <button className="secondary" onClick={() => folderPicker.current?.click()}><FolderUp size={17} /> {t('drive.uploadFolder')}</button>
               <button className="primary" onClick={() => picker.current?.click()}><ArrowUpFromLine size={17} /> {t('drive.uploadFiles')}</button>
             </>}
           </div>
@@ -672,15 +745,19 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
               if (['rename', 'share'].includes(action) && active.length !== 1) return null;
               const Icon = operationIcons[action];
               const label = t(operationKeys[action]);
-              return <button type="button" key={action} className={action === 'purge' ? 'icon-button danger' : 'icon-button'}
-                aria-label={label} title={label} onClick={() => openOp(action, active)}><Icon size={17} /></button>;
+              const labeled = ['move', 'share', 'restore', 'purge'].includes(action);
+              return <button type="button" key={action}
+                className={action === 'purge' ? 'secondary danger selection-chip' : labeled ? 'secondary selection-chip' : 'icon-button'}
+                aria-label={label} title={label} onClick={() => openOp(action, active)}>
+                <Icon size={17} />{labeled && <span>{label}</span>}
+              </button>;
             })}
-            {view !== 'trash' && <button type="button" className="icon-button" aria-label={t('drive.moveToTrash')} title={t('drive.moveToTrash')}
-              disabled={changingTrash} onClick={() => void trash()}><Trash2 size={17} /></button>}
-            {view !== 'trash' && active.length === 1 && active[0].kind === 'file' && <a className="icon-button" href={content(active[0].id)}
-              aria-label={t('drive.download')} title={t('drive.download')}><Download size={17} /></a>}
-            {view !== 'trash' && active.length === 1 && active[0].kind === 'folder' && <a className="icon-button"
-              href={'/api/v1/entries/' + active[0].id + '/archive'} aria-label={t('drive.downloadFolder')} title={t('drive.downloadFolder')}><Download size={17} /></a>}
+            {view !== 'trash' && <button type="button" className="secondary selection-chip" aria-label={t('drive.moveToTrash')} title={t('drive.moveToTrash')}
+              disabled={changingTrash} onClick={() => void trash()}><Trash2 size={17} /><span>{t('drive.moveToTrash')}</span></button>}
+            {view !== 'trash' && active.length === 1 && active[0].kind === 'file' && <a className="secondary selection-chip" href={content(active[0].id)}
+              aria-label={t('drive.download')} title={t('drive.download')}><Download size={17} /><span>{t('drive.download')}</span></a>}
+            {view !== 'trash' && active.length === 1 && active[0].kind === 'folder' && <a className="secondary selection-chip"
+              href={'/api/v1/entries/' + active[0].id + '/archive'} aria-label={t('drive.downloadFolder')} title={t('drive.downloadFolder')}><Download size={17} /><span>{t('drive.downloadFolder')}</span></a>}
             {view !== 'trash' && active.length === 1 && active[0].kind === 'folder' && <>
               <button type="button" className="icon-button" aria-label={t('drive.setIcon')} title={t('drive.setIcon')}
                 onClick={() => chooseIcon(active[0].id)}><ImageIcon size={17} /></button>
@@ -727,7 +804,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
               const label = <>
                 <FileVisual row={row} />
                 {gallery && row.mime.startsWith('video/') && <span className="gallery-video"><Film size={15} />{t('drive.filterVideo')}</span>}
-                <span><strong title={row.name}>{row.name}</strong><small><span className="entry-meta">{row.kind === 'folder' ? t('drive.folder') : formatBytes(row.size, locale)}</span>{row.mediaStatus === 'failed' ? ' · ' + t('drive.mediaFailed') : isProcessing(row) ? ' · ' + t('drive.processing') : ''}</small></span>
+                <span><strong title={row.name}>{row.name}{sharedIds.has(row.id) && <button type="button" className="entry-shared" title={t('drive.sharedBadge')} aria-label={t('drive.sharedBadge')} onClick={(event) => { event.preventDefault(); event.stopPropagation(); setInspectShareRow(row); }}><Link2 size={13} aria-hidden="true" /></button>}</strong><small><span className="entry-meta">{row.kind === 'folder' ? t('drive.folder') : formatBytes(row.size, locale)}</span>{row.mediaStatus === 'failed' ? ' · ' + t('drive.mediaFailed') : isProcessing(row) ? ' · ' + t('drive.processing') : ''}</small></span>
               </>;
               return <Fragment key={row.id}>
               {showGroup && <h2 className="gallery-month">{group}</h2>}
@@ -755,6 +832,15 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
                   href={drivePath('files', row.parentId)} prefetch={false} title={row.location || t('drive.section.files')}>
                   <Folder size={14} aria-hidden="true" /><span>{row.location || t('drive.section.files')}</span>
                 </Link>}
+                {layout === 'list' && view !== 'trash' && <div className="row-quick-actions">
+                  <a className="icon-button" href={row.kind === 'file' ? content(row.id) : '/api/v1/entries/' + row.id + '/archive'}
+                    aria-label={t(row.kind === 'file' ? 'drive.download' : 'drive.downloadFolder')}
+                    title={t(row.kind === 'file' ? 'drive.download' : 'drive.downloadFolder')}><Download size={15} /></a>
+                  <button type="button" className="icon-button" aria-label={t('drive.op.share')} title={t('drive.op.share')}
+                    onClick={() => openOp('share', [row])}><Link2 size={15} /></button>
+                  <button type="button" className="icon-button" aria-label={t('drive.op.rename')} title={t('drive.op.rename')}
+                    onClick={() => openOp('rename', [row])}><Pencil size={15} /></button>
+                </div>}
                 {layout === 'list' && <span className="entry-size">{row.kind === 'folder' ? '—' : formatBytes(row.size, locale)}</span>}
                 <time dateTime={row.updatedAt}>{new Date(row.updatedAt).toLocaleDateString(locale)}</time>
                 <RowMenu label={t('drive.rowActions')}>{rowActions(row)}</RowMenu>
@@ -778,6 +864,12 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
           {share ? <div className="stack">
             <label htmlFor="share-link">{t('drive.shareLink')}</label><input id="share-link" readOnly value={location.origin + share.path} />
             <label htmlFor="share-code">{t('drive.shareCode')}</label><input id="share-code" readOnly value={share.code} />
+            <button type="button" className="secondary" onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(`${location.origin}${share.path}\n${t('drive.shareCode')}: ${share.code}`);
+                sileo.success({ title: t('drive.shareCopied') });
+              } catch { /* Clipboard may be unavailable outside secure context. */ }
+            }}><Copy size={16} /> {t('drive.shareCopyAll')}</button>
             <p>{t('drive.shareHint')}</p>
             {share.qr && <img className="share-qr" src={share.qr} alt={t('drive.shareQrAlt')} width={160} height={160} />}
             <form className="settings-form" onSubmit={sendShare}>
@@ -786,8 +878,12 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
               <button className="secondary" disabled={sending}>{t('drive.shareEmailSend')}</button>
             </form>
           </div> : <form className="stack" onSubmit={perform}>
-            {(op.name === 'folder' || op.name === 'rename' || ((choosingFolder || op.name === 'restore') && op.rows.length === 1)) &&
-              <><label htmlFor="operation-name">{t('drive.name')}</label><input id="operation-name" key={suggested || op.name} name="name" defaultValue={suggested || op.rows[0]?.name || ''} required maxLength={200} /></>}
+            {(op.name === 'folder' || op.name === 'note' || op.name === 'rename' || ((choosingFolder || op.name === 'restore') && op.rows.length === 1)) &&
+              <><label htmlFor="operation-name">{t('drive.name')}</label><input id="operation-name" key={suggested || op.name} name="name" defaultValue={suggested || op.rows[0]?.name || (op.name === 'note' ? 'nota.md' : '')} required maxLength={200} /></>}
+            {op.name === 'note' && <>
+              <label htmlFor="note-content">{t('drive.noteContent')}</label>
+              <textarea id="note-content" name="content" rows={8} maxLength={500000} required placeholder={t('drive.notePlaceholder')} />
+            </>}
             {op.name === 'folder' && <>
               <label htmlFor="folder-icon">{t('drive.folderIcon')}</label>
               <input id="folder-icon" name="icon" type="file" accept="image/*" />
@@ -802,7 +898,9 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
                 busy={destinations.isFetchingNextPage} onSelect={(target) => void goToFolderPage(target)} />
             </div>}
             {op.name === 'share' && <>
-              <label htmlFor="share-hours">{t('drive.shareHours')}</label><input name="hours" id="share-hours" type="number" min="1" max="720" defaultValue="24" required />
+              <label htmlFor="share-hours">{t('drive.shareHours')}</label>
+              <input name="hours" id="share-hours" type="number" min="1" max="720" value={shareHours} onChange={event => setShareHours(Number(event.target.value) || 1)} required />
+              <small>{t('drive.shareExpiresPreview', { date: new Date(Date.now() + Math.max(1, Math.min(720, shareHours)) * 3600_000).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) })}</small>
               <label htmlFor="share-uses">{t('drive.shareUses')}</label><input name="uses" id="share-uses" type="number" min="1" max="100" defaultValue="1" required />
               <label><input type="checkbox" name="downloads" /> {t('drive.allowDownloads')}</label>
               <label htmlFor="share-max-downloads">{t('drive.shareMaxDownloads')}</label>
@@ -815,6 +913,33 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
             <button className={op.name === 'purge' ? 'danger' : 'primary'} disabled={busy}>{busy ? t('drive.processing') : t(operationKeys[op.name])}</button>
           </form>}
         </>}
+        {inspectShareRow && <div className="stack">
+          <h2 id="dialog-title">{inspectShareRow.name}</h2>
+          {(activeShares.data?.items ?? []).filter(item => item.entryId === inspectShareRow.id).map(link => (
+            <article className="transfer" key={link.id}>
+              <div>
+                <strong>{t(link.allowDownload ? 'panel.downloadAllowed' : 'panel.previewOnly')}</strong>
+                <small>{t('panel.expires', { date: new Date(link.expiresAt).toLocaleString(locale) })} · {t('panel.usesLeft', { remaining: link.remaining, max: link.maxUses })}</small>
+              </div>
+              <button type="button" className="secondary" disabled={busy} onClick={async () => {
+                setBusy(true);
+                setOperationError('');
+                try {
+                  await api('/shares/' + link.id, 'DELETE');
+                  await Promise.all([cache.invalidateQueries({ queryKey: ['active-shares'] }), cache.invalidateQueries({ queryKey: ['links'] })]);
+                  sileo.success({ title: t('panel.linkRevoked') });
+                } catch (cause) { setOperationError(message(cause)); }
+                finally { setBusy(false); }
+              }}>{t('panel.revoke')}</button>
+            </article>
+          ))}
+          {operationError && <p className="error" role="alert">{operationError}</p>}
+          <div className="actions">
+            <button type="button" className="primary" onClick={() => openOp('share', [inspectShareRow])}>
+              <Link2 size={16} /> {t('drive.op.share')}
+            </button>
+          </div>
+        </div>}
         {detail && <div className="preview">
           <h2 id="dialog-title">{detail.name}</h2>
           {detail.mime.startsWith('image/') && detail.mediaStatus === 'ready' && <img src={content(detail.id, 'preview')} alt={detail.name} />}
