@@ -115,7 +115,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   const [folderPage, setFolderPage] = useState(1);
   const [movePath, setMovePath] = useState<Entry[]>([]);
   const [restoreOriginal, setRestoreOriginal] = useState(true);
-  const [draggingId, setDraggingId] = useState<string>();
+  const [draggingIds, setDraggingIds] = useState<string[]>([]);
   const [dropFolderId, setDropFolderId] = useState<string>();
   const [fileDragActive, setFileDragActive] = useState(false);
   const listing = useRef<HTMLDivElement>(null);
@@ -502,39 +502,87 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   }
   function trash() { return trashRows(active); }
 
-  function startRowDrag(event: DragEvent<HTMLElement>, row: Entry) {
-    if (view === 'trash') return;
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('application/x-nuvex-entry', row.id);
-    setDraggingId(row.id);
+  function draggedEntryIds(event: DragEvent<HTMLElement>) {
+    const raw = event.dataTransfer.getData('application/x-nuvex-entry');
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.filter((id): id is string => typeof id === 'string');
+      } catch {
+        return [raw];
+      }
+    }
+    return draggingIds;
   }
-  function endRowDrag() {
-    setDraggingId(undefined);
-    setDropFolderId(undefined);
-  }
-  function overFolder(event: DragEvent<HTMLElement>, row: Entry) {
-    if (view === 'trash' || row.kind !== 'folder' || !draggingId || row.id === draggingId) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
-    if (dropFolderId !== row.id) setDropFolderId(row.id);
-  }
-  function leaveFolder(_event: DragEvent<HTMLElement>, row: Entry) {
-    if (dropFolderId === row.id) setDropFolderId(undefined);
-  }
-  async function dropOnFolder(event: DragEvent<HTMLElement>, folder: Entry) {
-    if (view === 'trash' || folder.kind !== 'folder') return;
-    event.preventDefault();
-    event.stopPropagation();
-    const id = event.dataTransfer.getData('application/x-nuvex-entry') || draggingId;
-    setDraggingId(undefined);
-    setDropFolderId(undefined);
-    if (!id || id === folder.id) return;
+  async function moveDroppedEntries(ids: string[], targetParentId: string) {
+    const filtered = ids.filter(id => id && id !== targetParentId);
+    if (!filtered.length) return;
     try {
-      await api('/entries/' + id, 'PATCH', { parentId: folder.id });
+      if (filtered.length === 1) await api('/entries/' + filtered[0], 'PATCH', { parentId: targetParentId });
+      else await api('/entries/batch', 'POST', { action: 'move', ids: filtered, parentId: targetParentId });
       setSelected([]);
       sileo.success({ title: t('drive.moved') });
       refresh();
     } catch (error) { sileo.error({ title: message(error) }); }
+  }
+  function startRowDrag(event: DragEvent<HTMLElement>, row: Entry) {
+    if (view === 'trash') return;
+    const ids = selected.includes(row.id) ? selected : [row.id];
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('application/x-nuvex-entry', JSON.stringify(ids));
+    setDraggingIds(ids);
+  }
+  function endRowDrag() {
+    setDraggingIds([]);
+    setDropFolderId(undefined);
+  }
+  function overTarget(event: DragEvent<HTMLElement>, targetKey: string, allowFiles = true) {
+    if (view === 'trash') return;
+    const hasFiles = allowFiles && event.dataTransfer.types.includes('Files');
+    const hasEntries = draggingIds.length > 0 && !draggingIds.includes(targetKey);
+    if (!hasFiles && !hasEntries) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = hasFiles ? 'copy' : 'move';
+    if (hasFiles && fileDragActive) setFileDragActive(false);
+    if (dropFolderId !== targetKey) setDropFolderId(targetKey);
+  }
+  function overFolder(event: DragEvent<HTMLElement>, row: Entry) {
+    if (row.kind !== 'folder') return;
+    overTarget(event, row.id, true);
+  }
+  function leaveFolder(_event: DragEvent<HTMLElement>, targetKey: string) {
+    if (dropFolderId === targetKey) setDropFolderId(undefined);
+  }
+  async function dropOnTarget(event: DragEvent<HTMLElement>, targetParentId: string, allowFiles = true) {
+    if (view === 'trash') return;
+    event.preventDefault();
+    event.stopPropagation();
+    setFileDragActive(false);
+    setDropFolderId(undefined);
+    if (allowFiles && event.dataTransfer.types.includes('Files')) {
+      setDraggingIds([]);
+      const files = await collectDroppedFiles(event.dataTransfer);
+      if (files.length) transfers.add(files, targetParentId);
+      return;
+    }
+    const ids = draggedEntryIds(event);
+    setDraggingIds([]);
+    await moveDroppedEntries(ids, targetParentId);
+  }
+  async function dropOnFolder(event: DragEvent<HTMLElement>, folder: Entry) {
+    if (folder.kind !== 'folder') return;
+    await dropOnTarget(event, folder.id, true);
+  }
+  async function dropOnTrash(event: DragEvent<HTMLElement>) {
+    if (view === 'trash' || !draggingIds.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const ids = draggedEntryIds(event);
+    setDraggingIds([]);
+    setDropFolderId(undefined);
+    const targets = rows.filter(row => ids.includes(row.id));
+    if (targets.length) await trashRows(targets);
   }
   function workspaceDragOver(event: DragEvent<HTMLElement>) {
     if (!event.dataTransfer.types.includes('Files')) return;
@@ -634,10 +682,17 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     <aside className="sidebar">
       <Link href={drivePath('files')} className="brand-button"><Brand /></Link>
       <nav aria-label="Drive">
-        {sections.map(({ id, key, icon: Icon }) => <Link key={id} href={drivePath(id, lastFolderPath.at(-1)?.id)}
-          className={view === id ? 'nav-active' : ''} aria-current={view === id ? 'page' : undefined}>
-          <Icon size={17} /> <span>{t(key)}</span>
-        </Link>)}
+        {sections.map(({ id, key, icon: Icon }) => {
+          const dropKey = id === 'files' ? 'nav-files' : id === 'trash' ? 'nav-trash' : '';
+          const classes = [view === id ? 'nav-active' : '', dropKey && dropFolderId === dropKey ? 'row-drop' : ''].filter(Boolean).join(' ');
+          return <Link key={id} href={drivePath(id, lastFolderPath.at(-1)?.id)}
+            className={classes} aria-current={view === id ? 'page' : undefined}
+            onDragOver={dropKey ? (event) => overTarget(event, dropKey, id === 'files') : undefined}
+            onDragLeave={dropKey ? (event) => leaveFolder(event, dropKey) : undefined}
+            onDrop={id === 'files' ? (event) => void dropOnTarget(event, '', true) : id === 'trash' ? (event) => void dropOnTrash(event) : undefined}>
+            <Icon size={17} /> <span>{t(key)}</span>
+          </Link>;
+        })}
       </nav>
       <div className="sidebar-bottom">
         <div className="storage"><HardDrive size={15} /> <span>{t('drive.storage')}</span>
@@ -672,8 +727,16 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
         <header className="workspace-heading">
           <div>
             {folderId && folderReady && <nav className="folder-trail" aria-label={t('drive.location')}>
-              <Link href={drivePath('files')}><ArrowLeft size={16} />{t('drive.section.files')}</Link>
-              {path.slice(0, -1).map(folder => <Link key={folder.id} href={drivePath('files', folder.id)}>
+              <Link href={drivePath('files')}
+                className={dropFolderId === 'trail-root' ? 'row-drop' : undefined}
+                onDragOver={(event) => overTarget(event, 'trail-root', true)}
+                onDragLeave={(event) => leaveFolder(event, 'trail-root')}
+                onDrop={(event) => void dropOnTarget(event, '', true)}><ArrowLeft size={16} />{t('drive.section.files')}</Link>
+              {path.slice(0, -1).map(folder => <Link key={folder.id} href={drivePath('files', folder.id)}
+                className={dropFolderId === folder.id ? 'row-drop' : undefined}
+                onDragOver={(event) => overTarget(event, folder.id, true)}
+                onDragLeave={(event) => leaveFolder(event, folder.id)}
+                onDrop={(event) => void dropOnTarget(event, folder.id, true)}>
                 <ChevronRight size={14} /><span>{folder.name}</span>
               </Link>)}
             </nav>}
@@ -809,7 +872,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
               return <Fragment key={row.id}>
               {showGroup && <h2 className="gallery-month">{group}</h2>}
               <article
-                className={[selected.includes(row.id) ? 'row-selected' : '', draggingId === row.id ? 'row-dragging' : '', dropFolderId === row.id ? 'row-drop' : ''].filter(Boolean).join(' ')}
+                className={[selected.includes(row.id) ? 'row-selected' : '', draggingIds.includes(row.id) ? 'row-dragging' : '', dropFolderId === row.id ? 'row-drop' : ''].filter(Boolean).join(' ')}
                 draggable={view !== 'trash'}
                 onClickCapture={event => {
                   if (event.shiftKey && event.target instanceof Element && event.target.closest('.entry-button')) {
@@ -821,12 +884,12 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
                 onDragStart={(event) => startRowDrag(event, row)}
                 onDragEnd={endRowDrag}
                 onDragOver={(event) => overFolder(event, row)}
-                onDragLeave={(event) => leaveFolder(event, row)}
+                onDragLeave={(event) => leaveFolder(event, row.id)}
                 onDrop={(event) => void dropOnFolder(event, row)}>
                 <input type="checkbox" aria-label={t('drive.selectAria', { name: row.name })} checked={selected.includes(row.id)}
                   onChange={event => toggleRow(row.id, event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey)} />
                 {row.kind === 'folder' && view !== 'trash'
-                  ? <Link className="entry-button" href={drivePath('files', row.id)} prefetch={false}>{label}</Link>
+                  ? <Link className="entry-button" draggable={false} href={drivePath('files', row.id)} prefetch={false}>{label}</Link>
                   : <button className="entry-button" onClick={() => openRow(row)} disabled={view === 'trash'}>{label}</button>}
                 {row.location != null && (view === 'files' || gallery) && <Link className="result-location"
                   href={drivePath('files', row.parentId)} prefetch={false} title={row.location || t('drive.section.files')}>
