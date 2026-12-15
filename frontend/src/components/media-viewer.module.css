@@ -9,6 +9,21 @@
   flex: 0 0 auto;
 }
 
+.titleBlock {
+  display: grid;
+  min-width: 0;
+  margin-right: auto;
+}
+
+.meta {
+  color: #a8b4a7;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .tools {
   flex-wrap: nowrap;
   align-items: center;
@@ -105,6 +120,72 @@
   height: 100%;
   padding: 18px;
   background: #050805;
+}
+
+.textPreview {
+  width: min(100%, 960px);
+  max-height: 100%;
+  margin: 0;
+  padding: 18px;
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid #ffffff20;
+  background: #101511;
+  color: #eef3eb;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.pdfPreview {
+  width: min(100%, 1020px);
+  height: min(100%, 82svh);
+  border: 1px solid #ffffff20;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.filmstrip {
+  display: flex;
+  gap: 8px;
+  padding: 8px 14px max(10px, env(safe-area-inset-bottom));
+  overflow-x: auto;
+  justify-content: safe center;
+  flex: 0 0 auto;
+  border-top: 1px solid #ffffff14;
+}
+
+.filmstripItem {
+  flex: 0 0 auto;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: #ffffff12;
+  color: #eef3eb;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  opacity: .68;
+  transition: opacity .15s ease, border-color .15s ease;
+}
+
+.filmstripItem:hover {
+  opacity: 1;
+}
+
+.filmstripActive {
+  opacity: 1;
+  border-color: #b7f582;
+}
+
+.filmstripItem img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .viewer :focus-visible {

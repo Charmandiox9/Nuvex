@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Download, Maximize, Minimize, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, FileText, Maximize, Minimize, RotateCcw, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { api, content, gql } from '@/lib/api';
-import { message } from '@/lib/format';
+import { formatBytes, message } from '@/lib/format';
 import { previewQuery } from '@/graphql/entries';
 import type { Entry } from '@/types/entry';
 import { useI18n } from '@/i18n/provider';
@@ -18,26 +18,65 @@ type Props = {
   onIndexChange: (index: number) => void;
   hasNextPage?: boolean;
   onNeedMore?: () => void;
+  fetchEntry?: boolean;
+  canDownload?: boolean;
+  resolveUrl?: (entry: Entry, mode?: 'preview' | 'thumb' | 'download') => string;
 };
 
 const playbackRates = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const MAX_TEXT_PREVIEW_BYTES = 512_000;
+const MAX_PDF_PREVIEW_BYTES = 25_000_000;
+const textExtensions = /\.(txt|md|markdown|json|csv|tsv|log|yaml|yml|xml|ini|conf|env|ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|css|scss|html|sql|sh)$/i;
 
-export function MediaViewer({ items, index, onClose, onIndexChange, hasNextPage = false, onNeedMore }: Props) {
-  const { t } = useI18n();
+export function isTextPreviewable(entry: Pick<Entry, 'mime' | 'name'>) {
+  return entry.mime.startsWith('text/')
+    || entry.mime === 'application/json'
+    || entry.mime === 'application/xml'
+    || entry.mime === 'application/javascript'
+    || textExtensions.test(entry.name);
+}
+
+export function isPdfPreviewable(entry: Pick<Entry, 'mime' | 'name'>) {
+  return entry.mime === 'application/pdf' || /\.pdf$/i.test(entry.name);
+}
+
+function formatDuration(seconds: number) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const total = Math.floor(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+export function MediaViewer({
+  items, index, onClose, onIndexChange, hasNextPage = false, onNeedMore,
+  fetchEntry = true, canDownload = true, resolveUrl,
+}: Props) {
+  const { t, locale } = useI18n();
   const [zoom, setZoom] = useState(100);
+  const [rotation, setRotation] = useState(0);
+  const [dimensions, setDimensions] = useState<{ width: number; height: number }>();
+  const [duration, setDuration] = useState<number>();
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [textContent, setTextContent] = useState<string>();
+  const [pdfUrl, setPdfUrl] = useState<string>();
+  const [docLoading, setDocLoading] = useState(false);
   const [error, setError] = useState('');
   const overlay = useRef<HTMLDivElement>(null);
   const videoFrame = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
+  const activeThumb = useRef<HTMLButtonElement>(null);
   const startTouch = useRef<{ x: number; y: number } | undefined>(undefined);
   const current = items[index];
+  const urlFor = useCallback((item: Entry, mode?: 'preview' | 'thumb' | 'download') => (
+    resolveUrl ? resolveUrl(item, mode) : content(item.id, mode)
+  ), [resolveUrl]);
 
   const details = useQuery({
     queryKey: ['viewer', current?.id],
     queryFn: () => gql<{ entry: Entry }>(previewQuery, { id: current!.id }).then((data) => data.entry),
-    enabled: Boolean(current),
+    enabled: Boolean(current) && fetchEntry,
     refetchInterval: (query) => {
       const status = (query.state.data as Entry | undefined)?.mediaStatus;
       return status === 'queued' || status === 'processing' ? 2500 : false;
@@ -47,19 +86,79 @@ export function MediaViewer({ items, index, onClose, onIndexChange, hasNextPage 
   const isVideo = Boolean(entry?.mime.startsWith('video/'));
   const isImage = Boolean(entry?.mime.startsWith('image/'));
   const isAudio = Boolean(entry?.mime.startsWith('audio/'));
+  const isText = Boolean(entry && canDownload && !isImage && !isVideo && !isAudio && isTextPreviewable(entry));
+  const isPdf = Boolean(entry && canDownload && !isImage && !isVideo && !isAudio && isPdfPreviewable(entry));
   const imageReady = Boolean(entry && (entry.mediaStatus === 'ready' || entry.hasPreview));
   const videoReady = entry?.mediaStatus === 'ready';
-  const needsAction = Boolean(entry && ['failed', 'needs-transcode'].includes(entry.mediaStatus));
+  const needsAction = Boolean(fetchEntry && entry && ['failed', 'needs-transcode'].includes(entry.mediaStatus));
 
   const go = useCallback((delta: number) => {
     const next = index + delta;
     if (next < 0 || next >= items.length) return;
     setZoom(100);
+    setRotation(0);
     setError('');
     onIndexChange(next);
   }, [index, items.length, onIndexChange]);
 
-  useEffect(() => { setZoom(100); setPlaybackRate(1); setError(''); }, [current?.id]);
+  useEffect(() => {
+    setZoom(100);
+    setRotation(0);
+    setDimensions(undefined);
+    setDuration(undefined);
+    setPlaybackRate(1);
+    setTextContent(undefined);
+    setPdfUrl(undefined);
+    setError('');
+  }, [current?.id]);
+
+  useEffect(() => {
+    activeThumb.current?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }, [index]);
+
+  useEffect(() => {
+    for (const neighbor of [items[index + 1], items[index - 1]]) {
+      if (!neighbor || !neighbor.mime.startsWith('image/')) continue;
+      if (neighbor.mediaStatus !== 'ready' && !neighbor.hasPreview) continue;
+      const preload = new Image();
+      preload.src = urlFor(neighbor, 'preview');
+    }
+  }, [index, items, urlFor]);
+
+  useEffect(() => {
+    if (!entry || (!isText && !isPdf)) return;
+    const sizeBytes = Number(entry.size);
+    const limit = isPdf ? MAX_PDF_PREVIEW_BYTES : MAX_TEXT_PREVIEW_BYTES;
+    if (Number.isFinite(sizeBytes) && sizeBytes > limit) {
+      setError(t('viewer.documentTooLarge'));
+      return;
+    }
+    const controller = new AbortController();
+    let objectUrl = '';
+    setDocLoading(true);
+    void (async () => {
+      try {
+        const response = await fetch(urlFor(entry, 'download'), { credentials: 'include', signal: controller.signal });
+        if (!response.ok) throw new Error(String(response.status));
+        if (isPdf) {
+          const blob = new Blob([await response.arrayBuffer()], { type: 'application/pdf' });
+          objectUrl = URL.createObjectURL(blob);
+          if (!controller.signal.aborted) setPdfUrl(objectUrl);
+        } else {
+          const text = await response.text();
+          if (!controller.signal.aborted) setTextContent(text);
+        }
+      } catch (failure) {
+        if (!controller.signal.aborted) setError(message(failure));
+      } finally {
+        if (!controller.signal.aborted) setDocLoading(false);
+      }
+    })();
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [entry, isPdf, isText, t, urlFor]);
 
   useEffect(() => {
     const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -72,8 +171,17 @@ export function MediaViewer({ items, index, onClose, onIndexChange, hasNextPage 
     };
   }, []);
 
+  const toggleFullscreen = useCallback(async () => {
+    const target = isVideo && videoReady ? videoFrame.current : overlay.current;
+    if (!target) return;
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await target.requestFullscreen();
+    } catch (failure) { setError(message(failure)); }
+  }, [isVideo, videoReady]);
+
   useEffect(() => {
-    const updateFullscreen = () => setIsFullscreen(document.fullscreenElement === videoFrame.current);
+    const updateFullscreen = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener('fullscreenchange', updateFullscreen);
     return () => document.removeEventListener('fullscreenchange', updateFullscreen);
   }, []);
@@ -88,12 +196,28 @@ export function MediaViewer({ items, index, onClose, onIndexChange, hasNextPage 
         && event.target.closest('video, audio, select, input, textarea, [contenteditable="true"]');
       if (!inControl && event.key === 'ArrowRight') go(1);
       else if (!inControl && event.key === 'ArrowLeft') go(-1);
+      else if (!inControl && (event.key === 'f' || event.key === 'F')) { event.preventDefault(); void toggleFullscreen(); }
+      else if (!inControl && (event.key === 'r' || event.key === 'R') && isImage && imageReady) setRotation(deg => (deg + 90) % 360);
       else if ((event.key === '+' || event.key === '=') && isImage) setZoom(value => Math.min(300, value + 25));
       else if (event.key === '-' && isImage) setZoom(value => Math.max(100, value - 25));
+      else if (!inControl && isVideo && video.current) {
+        const key = event.key.toLowerCase();
+        if (key === ' ' || key === 'k') {
+          event.preventDefault();
+          if (video.current.paused) void video.current.play();
+          else video.current.pause();
+        } else if (key === 'm') {
+          video.current.muted = !video.current.muted;
+        } else if (key === 'j') {
+          video.current.currentTime = Math.max(0, video.current.currentTime - 10);
+        } else if (key === 'l') {
+          video.current.currentTime = Math.min(video.current.duration || Infinity, video.current.currentTime + 10);
+        }
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [go, isImage, onClose]);
+  }, [go, imageReady, isImage, isVideo, onClose, toggleFullscreen]);
 
   useEffect(() => {
     if (hasNextPage && index >= items.length - 2) onNeedMore?.();
@@ -105,15 +229,6 @@ export function MediaViewer({ items, index, onClose, onIndexChange, hasNextPage 
     try {
       await api('/entries/' + entry.id + '/process' + (isVideo ? '?video=1' : ''), 'POST');
       await details.refetch();
-    } catch (failure) { setError(message(failure)); }
-  }
-
-  async function toggleFullscreen() {
-    const target = videoFrame.current;
-    if (!target) return;
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await target.requestFullscreen();
     } catch (failure) { setError(message(failure)); }
   }
 
@@ -149,24 +264,44 @@ export function MediaViewer({ items, index, onClose, onIndexChange, hasNextPage 
     }}>
     <header className={`lightbox-bar ${styles.toolbar}`}>
       <button type="button" className="icon-button" aria-label={t('drive.close')} title={t('drive.close')} onClick={onClose}><X size={20} /></button>
-      <span className="lightbox-title" title={entry.name}>{entry.name}</span>
+      <div className={styles.titleBlock}>
+        <span className="lightbox-title" title={entry.name}>{entry.name}</span>
+        <span className={styles.meta}>
+          {formatBytes(entry.size, locale)}
+          {dimensions && ` · ${dimensions.width}×${dimensions.height}`}
+          {duration ? ` · ${formatDuration(duration)}` : ''}
+        </span>
+      </div>
       <span className={styles.position} aria-live="polite">{t('viewer.position', { current: index + 1, total: items.length })}</span>
       <div className={`actions ${styles.tools}`}>
         {isImage && imageReady && <>
           <button type="button" className="icon-button" aria-label={t('viewer.zoomIn')} title={t('viewer.zoomIn')} disabled={zoom >= 300} onClick={() => setZoom(value => Math.min(300, value + 25))}><ZoomIn size={18} /></button>
           <button type="button" className="icon-button" aria-label={t('viewer.zoomOut')} title={t('viewer.zoomOut')} disabled={zoom <= 100} onClick={() => setZoom(value => Math.max(100, value - 25))}><ZoomOut size={18} /></button>
           <button type="button" className="icon-button" aria-label={t('viewer.zoomReset')} title={t('viewer.zoomReset')} disabled={zoom === 100} onClick={() => setZoom(100)}>{zoom}%</button>
+          <button type="button" className="icon-button" aria-label={t('viewer.rotate')} title={t('viewer.rotate')} onClick={() => setRotation(deg => (deg + 90) % 360)}><RotateCw size={18} /></button>
         </>}
-        <a className="icon-button" href={content(entry.id)} aria-label={t('drive.downloadOriginal')} title={t('drive.downloadOriginal')}><Download size={18} /></a>
+        <button type="button" className="icon-button" onClick={() => void toggleFullscreen()}
+          aria-label={t(isFullscreen ? 'viewer.exitFullscreen' : 'viewer.fullscreen')}
+          title={t(isFullscreen ? 'viewer.exitFullscreen' : 'viewer.fullscreen')}>
+          {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
+        </button>
+        {canDownload && <a className="icon-button" href={urlFor(entry, 'download')} aria-label={t('drive.downloadOriginal')} title={t('drive.downloadOriginal')}><Download size={18} /></a>}
       </div>
     </header>
     <div className="lightbox-stage">
       {items.length > 1 && <button type="button" className="lightbox-nav" aria-label={t('viewer.prev')} title={t('viewer.prev')} disabled={index === 0} onClick={() => go(-1)}><ChevronLeft size={28} /></button>}
       <div className={`lightbox-media ${styles.media} ${zoom > 100 ? styles.zoomed : ''}`}>
-        {isImage && imageReady && <img className={styles.image} src={content(entry.id, 'preview')} alt={entry.name} style={{ width: `${zoom}%` }} />}
+        {isImage && imageReady && <img className={styles.image} src={urlFor(entry, 'preview')} alt={entry.name}
+          style={{ width: `${zoom}%`, ...(rotation ? { transform: `rotate(${rotation}deg)` } : {}) }}
+          onDoubleClick={() => setZoom(value => (value > 100 ? 100 : 200))}
+          onLoad={(event) => setDimensions({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} />}
         {isVideo && videoReady && <div className={`video-frame ${styles.videoFrame}`} ref={videoFrame}>
-          <video ref={video} key={entry.id} src={content(entry.id, 'preview')} controls playsInline preload="metadata"
-            onLoadedMetadata={(event) => { event.currentTarget.playbackRate = playbackRate; }} />
+          <video ref={video} key={entry.id} src={urlFor(entry, 'preview')} poster={entry.hasPreview ? urlFor(entry, 'thumb') : undefined}
+            controls playsInline preload="metadata"
+            onLoadedMetadata={(event) => {
+              event.currentTarget.playbackRate = playbackRate;
+              setDuration(event.currentTarget.duration);
+            }} />
           <div className={styles.videoTools}>
             <label>{t('viewer.speed')}
               <select value={playbackRate} aria-label={t('viewer.speed')} onChange={(event) => {
@@ -177,20 +312,29 @@ export function MediaViewer({ items, index, onClose, onIndexChange, hasNextPage 
                 {playbackRates.map(rate => <option key={rate} value={rate}>{rate}×</option>)}
               </select>
             </label>
-            <button type="button" className="icon-button" onClick={() => void toggleFullscreen()}
-              aria-label={t(isFullscreen ? 'viewer.exitFullscreen' : 'viewer.fullscreen')}
-              title={t(isFullscreen ? 'viewer.exitFullscreen' : 'viewer.fullscreen')}>
-              {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
-            </button>
           </div>
         </div>}
-        {isAudio && <audio key={entry.id} src={content(entry.id, 'preview')} controls preload="metadata" />}
-        {isVideo && !videoReady && entry.hasPreview && <img className={styles.image} src={content(entry.id, 'thumb')} alt={entry.name} />}
+        {isAudio && <audio key={entry.id} src={urlFor(entry, 'preview')} controls preload="metadata" />}
+        {docLoading && <p className="lightbox-status" role="status">{t('viewer.documentLoading')}</p>}
+        {isText && textContent !== undefined && <pre className={styles.textPreview}>{textContent}</pre>}
+        {isPdf && pdfUrl && <iframe className={styles.pdfPreview} title={entry.name} src={pdfUrl} />}
+        {isVideo && !videoReady && entry.hasPreview && <img className={styles.image} src={urlFor(entry, 'thumb')} alt={entry.name} />}
         {(isImage && !imageReady) || (isVideo && !videoReady) ? <p className="lightbox-status" role="status">{entry.mediaStatus === 'failed' ? t('drive.previewFailed') : t('drive.preparing')}</p> : null}
         {needsAction && <button type="button" className="secondary" onClick={() => void retry()}><RotateCcw size={16} /> {entry.mediaStatus === 'failed' ? t('drive.retryPreview') : t('drive.prepareVideo')}</button>}
       </div>
       {items.length > 1 && <button type="button" className="lightbox-nav" aria-label={t('viewer.next')} title={t('viewer.next')} disabled={index === items.length - 1} onClick={() => go(1)}><ChevronRight size={28} /></button>}
     </div>
+    {items.length > 1 && <nav className={styles.filmstrip} aria-label={t('viewer.filmstrip')}>
+      {items.map((item, itemIndex) => <button key={item.id} type="button"
+        ref={itemIndex === index ? activeThumb : undefined}
+        className={`${styles.filmstripItem} ${itemIndex === index ? styles.filmstripActive : ''}`}
+        aria-label={item.name} aria-current={itemIndex === index ? 'true' : undefined}
+        onClick={() => { setZoom(100); setRotation(0); setError(''); onIndexChange(itemIndex); }}>
+        {(item.mime.startsWith('image/') || item.mime.startsWith('video/')) && (item.hasPreview || item.mediaStatus === 'ready')
+          ? <img src={urlFor(item, 'thumb')} alt="" />
+          : <FileText size={18} aria-hidden="true" />}
+      </button>)}
+    </nav>}
     {error && <p className="lightbox-error" role="alert">{error}</p>}
   </div>;
 }
