@@ -21,6 +21,11 @@ model Owner {
 
 model Session {
   tokenHash String @id
+  publicId String @unique @default(dbgenerated("(gen_random_uuid())::text"))
+  device String?
+  browser String?
+  lastSeenAt DateTime?
+  confirmedAt DateTime?
   ownerId String
   verified Boolean @default(false)
   enrollment String?

@@ -10,6 +10,19 @@ import type { ChangePasswordBody, CodeBody, DisableBody, LoginBody, PasswordBody
 import { cookieOptions } from './session-cookie';
 
 const sessionCookie = 'nuvex_session';
+const recentMs = 10 * 60_000;
+const activityIntervalMs = 5 * 60_000;
+
+// Untrusted header. Keep only coarse labels, never the original string.
+function clientLabels(req: Request) {
+  const ua = req.get('user-agent')?.slice(0, 512) ?? '';
+  const device = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS'
+    : /Windows/.test(ua) ? 'Windows' : /Macintosh/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : null;
+  const browser = /Edg(A|iOS)?\//.test(ua) ? 'Edge' : /Firefox|FxiOS/.test(ua) ? 'Firefox'
+    : /Chrome|CriOS/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : null;
+  return { device, browser };
+}
+
 const pendingMs = 5 * 60_000;
 const sessionMs = 12 * 60 * 60_000;
 
@@ -36,7 +49,38 @@ export class AuthService {
     if (!result || result.expiresAt <= new Date() || result.verified !== verified) {
       throw new UnauthorizedException('La sesión no está disponible.');
     }
+    const now = new Date();
+    if (verified && req.path !== '/api/v1/auth/me' && (!result.lastSeenAt || now.getTime() - result.lastSeenAt.getTime() >= activityIntervalMs)) {
+      await this.db.client.session.updateMany({
+        where: { tokenHash: result.tokenHash, lastSeenAt: result.lastSeenAt, expiresAt: { gt: now } },
+        data: { lastSeenAt: now },
+      });
+    }
     return result;
+  }
+
+  async recentSession(req: Request) {
+    const session = await this.session(req);
+    if (Date.now() - (session.confirmedAt ?? session.createdAt).getTime() >= recentMs) {
+      throw new AppException('auth.confirmRequired', 'Confirma tu contraseña para continuar.', 403);
+    }
+    return session;
+  }
+
+  async reauthenticate(req: Request, body: PasswordBody) {
+    const current = await this.session(req);
+    await this.limit('reauth', current.ownerId, 10);
+    const owner = await this.db.client.owner.findUniqueOrThrow({ where: { id: current.ownerId } });
+    await this.requirePassword(owner, body.currentPassword);
+    await this.db.client.$transaction(async tx => {
+      const now = new Date();
+      const updated = await tx.session.updateMany({
+        where: { tokenHash: current.tokenHash, verified: true, expiresAt: { gt: now } },
+        data: { confirmedAt: now },
+      });
+      if (!updated.count) throw new UnauthorizedException('La sesión no está disponible.');
+      await tx.audit.create({ data: { ownerId: current.ownerId, action: 'auth.confirmed' } });
+    });
   }
 
   async login(req: Request, res: Response, body: LoginBody) {
@@ -105,6 +149,7 @@ export class AuthService {
       if (!consumed.count) throw invalid();
       await tx.session.create({ data: {
         tokenHash: digest(raw), ownerId: owner.id, expiresAt: new Date(Date.now() + sessionMs), verified: true,
+        ...clientLabels(req), lastSeenAt: new Date(),
       } });
       await tx.audit.create({ data: { ownerId: owner.id, action: recovery ? 'auth.recovery' : 'auth.verified' } });
       return codes;
@@ -123,14 +168,19 @@ export class AuthService {
     const current = await this.session(req);
     const rows = await this.db.client.session.findMany({
       where: { ownerId: current.ownerId, verified: true, expiresAt: { gt: new Date() } },
-      select: { tokenHash: true, createdAt: true, expiresAt: true }, orderBy: { createdAt: 'desc' },
+      select: { publicId: true, device: true, browser: true, lastSeenAt: true, createdAt: true, expiresAt: true },
+      orderBy: [{ createdAt: 'desc' }, { publicId: 'desc' }],
     });
-    return rows.map(({ tokenHash, ...row }) => ({ ...row, id: tokenHash, current: tokenHash === current.tokenHash }));
+    return rows.map(({ publicId, ...row }) => ({ ...row, id: publicId, current: publicId === current.publicId }));
   }
 
   async revoke(req: Request, id: string) {
     const current = await this.session(req);
-    if (id !== current.tokenHash) await this.db.client.session.deleteMany({ where: { tokenHash: id, ownerId: current.ownerId } });
+    if (id === current.publicId) return;
+    await this.db.client.$transaction(async tx => {
+      const result = await tx.session.deleteMany({ where: { publicId: id, ownerId: current.ownerId, verified: true } });
+      if (result.count) await tx.audit.create({ data: { ownerId: current.ownerId, action: 'auth.session.revoked', target: id } });
+    });
   }
 
   private async currentOwner(req: Request) {
@@ -202,7 +252,11 @@ export class AuthService {
           recoveryHashes: codes.map((code) => secretHash(current.ownerId, code)),
         },
       });
-      await tx.session.update({ where: { tokenHash: current.tokenHash }, data: { enrollment: null } });
+      const consumed = await tx.session.updateMany({
+        where: { tokenHash: current.tokenHash, enrollment: current.enrollment, verified: true, expiresAt: { gt: new Date() } },
+        data: { enrollment: null, confirmedAt: new Date() },
+      });
+      if (!consumed.count) throw new AppException('auth.noEnrollment', 'No hay un enrolamiento pendiente.', 400);
       await tx.audit.create({ data: { ownerId: current.ownerId, action: 'auth.totp.enrolled' } });
     });
     return { recoveryCodes: codes };
@@ -213,24 +267,30 @@ export class AuthService {
     await this.limit('account-2fa', owner.id, 10);
     await this.requirePassword(owner, input.currentPassword);
     if (!owner.totpSecret) throw new AppException('auth.twoFactorInactive', 'La verificación en dos pasos no está activa.', 400);
+    const timestamp = Date.now();
     const delta = new TOTP({ secret: Secret.fromBase32(unseal(owner.totpSecret)) })
-      .validate({ token: input.code.trim(), window: 1, timestamp: Date.now() });
-    if (delta === null) throw new AppException('auth.invalidCode', 'Código inválido.', 401);
+      .validate({ token: input.code.trim(), window: 1, timestamp });
+    const invalid = () => new AppException('auth.invalidCode', 'Código inválido o ya utilizado.', 401);
+    if (delta === null) throw invalid();
+    const step = BigInt(Math.floor(timestamp / 30_000) + delta);
     await this.db.client.$transaction(async (tx) => {
-      await tx.owner.update({
-        where: { id: owner.id },
+      const changed = await tx.owner.updateMany({
+        where: { id: owner.id, passwordHash: owner.passwordHash, totpSecret: owner.totpSecret, lastTotpStep: { lt: step } },
         data: { totpSecret: null, recoveryHashes: [], lastTotpStep: BigInt(0) },
       });
+      if (!changed.count) throw invalid();
       await tx.audit.create({ data: { ownerId: owner.id, action: 'auth.totp.disabled' } });
     });
   }
 
   async revokeAllSessions(req: Request) {
-    const current = await this.session(req);
-    const result = await this.db.client.session.deleteMany({
-      where: { ownerId: current.ownerId, tokenHash: { not: current.tokenHash } },
+    const current = await this.recentSession(req);
+    return this.db.client.$transaction(async tx => {
+      const result = await tx.session.deleteMany({
+        where: { ownerId: current.ownerId, tokenHash: { not: current.tokenHash } },
+      });
+      await tx.audit.create({ data: { ownerId: current.ownerId, action: 'auth.sessions.revoked' } });
+      return { revoked: result.count };
     });
-    await this.db.client.audit.create({ data: { ownerId: current.ownerId, action: 'auth.sessions.revoked' } });
-    return { revoked: result.count };
   }
 }

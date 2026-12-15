@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
-import { ApiCookieAuth, ApiOkResponse, ApiOperation, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
+import { ApiCookieAuth, ApiResponse, ApiOkResponse, ApiOperation, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { ChangePasswordBody, CodeBody, DisableBody, LoginBody, LoginResponse, PasswordBody, VerificationResponse } from './auth.dto';
 import { AuthService } from './auth.service';
@@ -36,7 +36,23 @@ export class AuthController {
     return { authenticated: true };
   }
 
+  @Post('reauth') @HttpCode(204)
+  @ApiResponse({ status: 204, description: 'Confirma la identidad durante diez minutos sin extender la sesión.' })
+  @ApiUnauthorizedResponse({ description: 'Contraseña incorrecta o sesión no disponible.' })
+  @ApiResponse({ status: 429, description: 'Demasiados intentos.' })
+  reauthenticate(@Req() req: Request, @Body() body: PasswordBody) {
+    return this.auth.reauthenticate(req, body);
+  }
+
   @Get('sessions')
+  @ApiOkResponse({ description: 'Sesiones verificadas con identificador público, dispositivo, navegador y última actividad.', schema: {
+    type: 'array', items: { type: 'object', properties: {
+      id: { type: 'string', format: 'uuid' }, current: { type: 'boolean' },
+      device: { type: 'string', nullable: true }, browser: { type: 'string', nullable: true },
+      createdAt: { type: 'string', format: 'date-time' }, expiresAt: { type: 'string', format: 'date-time' },
+      lastSeenAt: { type: 'string', format: 'date-time', nullable: true },
+    } },
+  } })
   sessions(@Req() req: Request) {
     return this.auth.sessions(req);
   }
@@ -77,6 +93,7 @@ export class AuthController {
   }
 
   @Post('sessions/revoke-all') @HttpCode(200)
+  @ApiResponse({ status: 403, description: 'Se requiere confirmación reciente.' })
   revokeAll(@Req() req: Request) {
     return this.auth.revokeAllSessions(req);
   }
