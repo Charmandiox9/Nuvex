@@ -57,6 +57,21 @@ services:
     volumes:
       - ${NUVEX_DATA:-./data}/seaweedfs:/data
 
+  migrate:
+    <<: *runtime
+    image: ${NUVEX_API_IMAGE:-nuvex-api:local}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: api
+    restart: "no"
+    command: ["pnpm", "migrate"]
+    networks: [data]
+    environment:
+      DATABASE_URL: postgresql://nuvex:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/nuvex
+    depends_on:
+      db: { condition: service_healthy }
+
   api:
     <<: *runtime
     image: ${NUVEX_API_IMAGE:-nuvex-api:local}
@@ -75,6 +90,7 @@ services:
       - ${NUVEX_DATA:-./data}/media-work:/work
     depends_on:
       db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
       storage: { condition: service_started }
     healthcheck:
