@@ -40,26 +40,70 @@ export class FilesService {
 
   async storageOverview(ownerId: string): Promise<StorageOverview> {
     const [catalog, setting] = await Promise.all([
-      this.db.client.$queryRaw<Pick<StorageOverview, 'used' | 'trashBytes' | 'largestFiles'>[]>`
+      this.db.client.$queryRaw<Pick<StorageOverview, 'used' | 'trashBytes' | 'failedMediaCount' | 'largestFiles' | 'categories' | 'duplicateGroups'>[]>`
         WITH RECURSIVE trash(id) AS (
           SELECT "id" FROM "Entry" WHERE "ownerId" = ${ownerId} AND "trashedAt" IS NOT NULL
           UNION
           SELECT child."id" FROM "Entry" child JOIN trash ON child."parentId" = trash.id WHERE child."ownerId" = ${ownerId}
         ), files AS (
-          SELECT entry."id", entry."name", entry."size", trash.id IS NOT NULL AS trashed
+          SELECT entry."id", entry."name", entry."parentId", entry."size", entry."mime", entry."contentHash", entry."mediaStatus", entry."updatedAt", trash.id IS NOT NULL AS trashed
           FROM "Entry" entry LEFT JOIN trash ON entry."id" = trash.id
           WHERE entry."ownerId" = ${ownerId} AND entry."kind" = 'file'
+        ), categorized AS (
+          SELECT CASE
+            WHEN mime LIKE 'image/%' THEN 'image'
+            WHEN mime LIKE 'video/%' THEN 'video'
+            WHEN mime LIKE 'audio/%' THEN 'audio'
+            WHEN mime = 'application/pdf' OR mime LIKE 'text/%' OR mime IN ('application/json', 'application/xml') THEN 'document'
+            ELSE 'other'
+          END AS category,
+          size
+          FROM files WHERE NOT trashed
+        ), dupes AS (
+          SELECT "contentHash" AS hash, MAX(size)::text AS size,
+            jsonb_agg(jsonb_build_object('id', id, 'name', name, 'parentId', "parentId", 'updatedAt', "updatedAt") ORDER BY "updatedAt" ASC, id) AS files,
+            (COUNT(*) - 1) * MAX(size) AS wasted
+          FROM files
+          WHERE NOT trashed AND "contentHash" IS NOT NULL AND size > 0
+          GROUP BY "contentHash"
+          HAVING COUNT(*) > 1
+          ORDER BY wasted DESC
+          LIMIT 20
         )
         SELECT COALESCE(SUM(size), 0)::text AS used,
           COALESCE(SUM(size) FILTER (WHERE trashed), 0)::text AS "trashBytes",
+          COALESCE(COUNT(*) FILTER (WHERE NOT trashed AND "mediaStatus" = 'failed'), 0)::int AS "failedMediaCount",
           (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'size', size::text) ORDER BY size DESC, id), '[]'::jsonb)
-            FROM (SELECT id, name, size FROM files WHERE NOT trashed ORDER BY size DESC, id LIMIT 10) largest) AS "largestFiles"
+            FROM (SELECT id, name, size FROM files WHERE NOT trashed ORDER BY size DESC, id LIMIT 10) largest) AS "largestFiles",
+          (SELECT COALESCE(jsonb_agg(jsonb_build_object('category', category, 'bytes', total::text, 'count', cnt) ORDER BY total DESC), '[]'::jsonb)
+            FROM (SELECT category, SUM(size) AS total, COUNT(*)::int AS cnt FROM categorized GROUP BY category) cats) AS categories,
+          (SELECT COALESCE(jsonb_agg(jsonb_build_object('hash', hash, 'size', size, 'files', files) ORDER BY wasted DESC), '[]'::jsonb)
+            FROM dupes) AS "duplicateGroups"
         FROM files`,
       this.db.client.setting.findUnique({ where: { key: storageVolumeKey } }),
     ]);
     // The aggregate returns one row even when the owner has no files.
     const [usage] = catalog;
     return { ...usage, quota: quotaBytes().toString(), volume: recentStorageVolume(setting?.value) };
+  }
+
+  async retryFailedMedia(ownerId: string) {
+    const failed = await this.db.client.entry.findMany({
+      where: { ownerId, kind: 'file', trashedAt: null, mediaStatus: 'failed' },
+      select: { id: true, mime: true },
+      take: 100,
+    });
+    let queued = 0;
+    for (const row of failed) {
+      if (!mediaKind(row.mime)) continue;
+      await this.db.client.entry.updateMany({ where: { id: row.id, mediaStatus: 'failed' }, data: { mediaStatus: 'queued' } });
+      const name = row.mime.startsWith('video/') ? 'transcode' : 'preview';
+      const old = await this.queue.getJob(name + '-' + row.id);
+      if (old && await old.isFailed()) await old.retry();
+      else await this.queue.enqueue(name, row.id);
+      queued++;
+    }
+    return { queued };
   }
 
   async process(ownerId: string, id: string, transcode: boolean) {

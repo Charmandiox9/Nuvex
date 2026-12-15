@@ -84,6 +84,12 @@ export class FileController {
     await this.files.removeIcon(await this.owner(req), id);
   }
 
+  @Post('entries/retry-failed-media') @HttpCode(202)
+  @ApiOperation({ summary: 'Reencola la generación de vistas previas fallidas del propietario.' })
+  async retryFailedMedia(@Req() req: Request) {
+    return this.files.retryFailedMedia(await this.owner(req));
+  }
+
   @Post('entries/:id/process') @HttpCode(202)
   async process(@Req() req: Request, @Param('id') id: string, @Query('video') video?: string) {
     await this.files.process(await this.owner(req), id, video === '1');

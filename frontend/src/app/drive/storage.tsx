@@ -1,7 +1,9 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
-import { Files, HardDrive, PieChart, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { CopyCheck, Files, HardDrive, Layers, PieChart, RotateCcw, Trash2 } from 'lucide-react';
+import { sileo } from 'sileo';
 import { api } from '@/lib/api';
 import { formatBytes, message } from '@/lib/format';
 import { useI18n } from '@/i18n/provider';
@@ -10,12 +12,18 @@ type StorageOverview = {
   used: string;
   quota: string;
   trashBytes: string;
+  failedMediaCount: number;
   volume: { availableBytes: string; totalBytes: string; measuredAt: string } | null;
   largestFiles: { id: string; name: string; size: string }[];
+  categories: { category: string; bytes: string; count: number }[];
+  duplicateGroups: { hash: string; size: string; files: { id: string; name: string; parentId: string; updatedAt: string }[] }[];
 };
 
 export function StoragePanel({ openTrash }: { openTrash: () => void }) {
   const { t, locale } = useI18n();
+  const cache = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
   const overview = useQuery({
     queryKey: ['storage-overview'], queryFn: () => api<StorageOverview>('/storage/overview'), refetchInterval: 60_000,
   });
@@ -25,10 +33,36 @@ export function StoragePanel({ openTrash }: { openTrash: () => void }) {
     <div><button type="button" className="secondary" onClick={() => void overview.refetch()}>{t('storage.retry')}</button></div>
   </section>;
 
-  const { used, quota, trashBytes, volume, largestFiles } = overview.data;
+  const { used, quota, trashBytes, failedMediaCount, volume, largestFiles, categories, duplicateGroups } = overview.data;
   const quotaText = t('drive.quotaUsed', { used: formatBytes(used, locale), quota: formatBytes(quota, locale) });
+  const totalActiveBytes = categories.reduce((sum, item) => sum + Number(item.bytes), 0) || 1;
+
+  async function retryFailed() {
+    setBusy(true);
+    setActionError('');
+    try {
+      const result = await api<{ queued: number }>('/entries/retry-failed-media', 'POST');
+      sileo.success({ title: t('storage.retriedMedia', { count: result.queued }) });
+      await Promise.all([overview.refetch(), cache.invalidateQueries({ queryKey: ['entries'] })]);
+    } catch (cause) { setActionError(message(cause)); }
+    finally { setBusy(false); }
+  }
+
+  async function trashExtras(ids: string[]) {
+    if (!ids.length) return;
+    setBusy(true);
+    setActionError('');
+    try {
+      await api('/entries/batch', 'POST', { action: 'trash', ids });
+      sileo.success({ title: t('drive.trashed') });
+      await Promise.all([overview.refetch(), cache.invalidateQueries({ queryKey: ['entries'] }), cache.invalidateQueries({ queryKey: ['quota'] })]);
+    } catch (cause) { setActionError(message(cause)); }
+    finally { setBusy(false); }
+  }
+
   return <div className="settings-grid storage-overview">
     {overview.isError && <p className="error settings-wide" role="alert">{t('storage.refreshFailed')}</p>}
+    {actionError && <p className="error settings-wide" role="alert">{actionError}</p>}
     <section className="panel" aria-labelledby="storage-quota">
       <h2 id="storage-quota"><PieChart size={20} aria-hidden="true" /> {t('storage.quota')}</h2>
       <p className="storage-value">{quotaText}</p>
@@ -49,6 +83,18 @@ export function StoragePanel({ openTrash }: { openTrash: () => void }) {
       <p>{t('storage.trashDetails')}</p>
       <button type="button" className="secondary" onClick={openTrash}>{t('storage.openTrash')}</button>
     </section>
+    <section className="panel" aria-labelledby="storage-categories">
+      <h2 id="storage-categories"><Layers size={20} aria-hidden="true" /> {t('storage.categories')}</h2>
+      {categories.length > 0 ? <ol className="storage-files" role="list">
+        {categories.map((cat) => <li className="transfer" key={cat.category}>
+          <div>
+            <strong>{t('storage.cat.' + cat.category)}</strong>
+            <small>{t('storage.catCount', { count: cat.count })} · {Math.round((Number(cat.bytes) / totalActiveBytes) * 100)}%</small>
+          </div>
+          <span>{formatBytes(cat.bytes, locale)}</span>
+        </li>)}
+      </ol> : <p>{t('storage.empty')}</p>}
+    </section>
     <section className="panel" aria-labelledby="storage-largest">
       <h2 id="storage-largest"><Files size={20} aria-hidden="true" /> {t('storage.largest')}</h2>
       {largestFiles.length > 0 ? <ol className="storage-files" role="list">
@@ -56,6 +102,27 @@ export function StoragePanel({ openTrash }: { openTrash: () => void }) {
           <strong>{file.name}</strong><span>{formatBytes(file.size, locale)}</span>
         </li>)}
       </ol> : <p>{t('storage.empty')}</p>}
+    </section>
+    {failedMediaCount > 0 && <section className="panel" aria-labelledby="storage-failed-media">
+      <h2 id="storage-failed-media"><RotateCcw size={20} aria-hidden="true" /> {t('storage.failedMedia')}</h2>
+      <p>{t('storage.failedMediaHint', { count: failedMediaCount })}</p>
+      <button type="button" className="secondary" disabled={busy} onClick={() => void retryFailed()}>
+        <RotateCcw size={16} /> {t('storage.retryFailedMedia')}
+      </button>
+    </section>}
+    <section className="panel settings-wide" aria-labelledby="storage-duplicates">
+      <h2 id="storage-duplicates"><CopyCheck size={20} aria-hidden="true" /> {t('storage.duplicates')}</h2>
+      {duplicateGroups.length > 0 ? <div className="stack">
+        {duplicateGroups.map((group) => <article className="transfer" key={group.hash}>
+          <div>
+            <strong>{t('storage.duplicateGroup', { count: group.files.length, size: formatBytes(group.size, locale) })}</strong>
+            <small>{group.files.map(file => file.name).join(' · ')}</small>
+          </div>
+          <button type="button" className="secondary" disabled={busy} onClick={() => void trashExtras(group.files.slice(1).map(file => file.id))}>
+            {t('storage.trashExtraCopies')}
+          </button>
+        </article>)}
+      </div> : <p>{t('storage.duplicatesEmpty')}</p>}
     </section>
   </div>;
 }

@@ -54,10 +54,32 @@ class LargeFile {
   @ApiProperty({ type: String, example: '1048576' }) size!: string;
 }
 
+class CategoryUsage {
+  @ApiProperty({ enum: ['image', 'video', 'audio', 'document', 'other'] }) category!: string;
+  @ApiProperty({ type: String }) bytes!: string;
+  @ApiProperty({ type: Number }) count!: number;
+}
+
+class DuplicateFile {
+  @ApiProperty({ type: String, format: 'uuid' }) id!: string;
+  @ApiProperty({ type: String }) name!: string;
+  @ApiProperty({ type: String }) parentId!: string;
+  @ApiProperty({ type: String }) updatedAt!: string;
+}
+
+class DuplicateGroup {
+  @ApiProperty({ type: String }) hash!: string;
+  @ApiProperty({ type: String }) size!: string;
+  @ApiProperty({ type: [DuplicateFile] }) files!: DuplicateFile[];
+}
+
 export class StorageOverview {
   @ApiProperty({ type: String }) used!: string;
   @ApiProperty({ type: String }) quota!: string;
   @ApiProperty({ type: String }) trashBytes!: string;
+  @ApiProperty({ type: Number }) failedMediaCount!: number;
   @ApiProperty({ type: StorageVolume, nullable: true }) volume!: StorageVolume | null;
   @ApiProperty({ type: [LargeFile], maxItems: 10 }) largestFiles!: LargeFile[];
+  @ApiProperty({ type: [CategoryUsage] }) categories!: CategoryUsage[];
+  @ApiProperty({ type: [DuplicateGroup] }) duplicateGroups!: DuplicateGroup[];
 }
