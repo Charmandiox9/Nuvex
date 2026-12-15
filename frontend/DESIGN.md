@@ -1,5 +1,9 @@
 # DESIGN.md · Nuvex
 
+## Listados y galería
+
+En pantallas de al menos 1000 px, las columnas de nombre, tamaño y modificación sirven para ordenar. En una pantalla pequeña, el tamaño se muestra junto al nombre y el orden se encuentra en los filtros. La galería recuerda su vista por separado durante la sesión de navegación. Por defecto muestra las últimas modificaciones agrupadas por mes dentro de la página actual. Las miniaturas ocupan una proporción de 4 a 3 en escritorio y son cuadradas en móvil. La selección se indica con el acento y la casilla marcada.
+
 Fuente de verdad para tokens, tipografía, componentes y movimiento del frontend. Antes de introducir un color, un tamaño, una tipografía o un patrón de animación nuevo, comprueba que no exista ya aquí. Los cambios en este documento se reflejan en `src/app/globals.css`.
 
 ## Principios

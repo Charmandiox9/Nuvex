@@ -1,5 +1,13 @@
 # API de Nuvex
 
+## Búsqueda asistida
+
+`POST /api/v1/imports/deepseek/filters` utiliza la clave de DeepSeek del propietario. Requiere su cookie verificada, el encabezado `X-Nuvex-Request: 1` y un cuerpo JSON como `{"prompt":"Videos de la última semana","confirmed":true}`. La consulta debe contener entre 1 y 300 caracteres, con al menos uno distinto de espacio. La web permite revisarla antes del envío y solicita confirmación por separado para aplicar el resultado.
+
+La respuesta 200 tiene la forma `{"q":"","type":"video","date":"week","size":"","sort":"recent"}`. El nombre parcial admite hasta 200 caracteres. Tipo, fecha y tamaño admiten una cadena vacía para quitar la restricción. Los valores disponibles son los del explorador. El orden admite `name`, `recent` o `size`. La propuesta no ejecuta búsquedas ni operaciones sobre archivos. Al aplicarla se reemplazan los filtros y la web consulta el listado habitual con la sesión actual.
+
+Se devuelve 400 por consulta o confirmación inválida o clave ausente, 401 sin sesión, 429 al superar el límite compartido de DeepSeek y 502 ante un error de conexión o de formato del proveedor.
+
 Swagger UI está en `/api/docs`. El documento generado está en `/api/docs-json` y se puede exportar con `pnpm openapi`. Mantén ambos en la red privada. REST vive en `/api/v1`. Los errores HTTP incluyen `statusCode`, `message` y, en los casos clave, un `code` estable traducible. Un conflicto por nombre puede incluir `suggestedName`.
 
 ## Cuenta, transferencias y enlaces
