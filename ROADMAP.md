@@ -81,6 +81,8 @@ Principios para todo el plan (según `AGENTS.md`):
 - [x] Frontend (Vitest): `lib/format`, i18n (`interpolate`) y `lib/pool`. El script raíz `test` ejecuta ambos y el CI lo usa.
 
 ### 11. Vista de auditoría
+- [x] Sesiones con identificador público, dispositivo, navegador y actividad aproximada. Confirmación reciente para borrado definitivo, revocación masiva de enlaces y cierre de otras sesiones.
+- [x] Auditoría de permisos al compartir, revocaciones, papelera, restauración y borrado definitivo. Limpieza de datos en memoria al detectar la pérdida de acceso.
 - [x] `GET /audit` paginado por cursor (solo owner).
 - [x] Panel «Actividad reciente» en Ajustes con acciones traducidas.
 - [x] Test de integración de auditoría.

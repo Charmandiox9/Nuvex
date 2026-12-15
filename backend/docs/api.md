@@ -4,6 +4,20 @@ Swagger UI está en `/api/docs`. El documento generado está en `/api/docs-json`
 
 ## Cuenta, transferencias y enlaces
 
+### Sesiones y acciones sensibles
+
+La cookie de propietario verificada permite consultar `GET /auth/sessions`. Cada elemento devuelve un UUID público `id`, `current`, `createdAt`, `expiresAt`, `lastSeenAt`, `device` y `browser`. Los tres últimos pueden ser nulos. El dispositivo y navegador son estimaciones obtenidas al verificar la sesión. No sirven para decidir permisos. Se registra actividad de solicitudes autenticadas, incluso actualizaciones automáticas, como máximo cada cinco minutos. `GET /auth/me` no cuenta como actividad. `DELETE /auth/sessions/{id}` usa el UUID público y conserva la sesión actual (204). Actualiza la lista si conservabas identificadores anteriores a la migración.
+
+El borrado definitivo (`POST /entries/{id}/purge`), el cierre de otras sesiones (`POST /auth/sessions/revoke-all`) y la revocación de enlaces en lote (`POST /shares/revoke-all`) requieren una verificación en los últimos diez minutos. Con una sesión más antigua se recibe 403 con `auth.confirmRequired`. Envía `POST /auth/reauth` con `{ "currentPassword": "…" }` y el encabezado de escritura. Un 204 permite repetir la acción en esa misma sesión sin ampliar su vencimiento. Los errores incluyen 400 por datos inválidos, 401 por sesión ausente o contraseña incorrecta y 429 por exceso de intentos.
+
+`POST /shares/revoke-all` devuelve `{ "revoked": 3 }` (200). Abarca todos los enlaces vigentes del propietario, incluidos los que agotaron sus canjes. Los invitados pierden acceso en su próxima solicitud. Repetir la operación sin enlaces nuevos devuelve cero.
+
+La auditoría incluye confirmaciones de identidad, cierres remotos, permisos de descarga al crear enlaces, revocaciones, envíos a la papelera, restauraciones y solicitudes de borrado definitivo. El evento `file.purge.requested` registra la solicitud. El worker registra `file.purged` cuando termina de eliminar el árbol, también al aplicar la retención automática. `target` identifica el elemento, enlace o sesión pública, o indica la cantidad de enlaces revocados en lote.
+
+Para desactivar el segundo factor se requiere un código TOTP nuevo. Si acabas de activar el autenticador o de iniciar sesión con él, espera al código siguiente. El código de configuración y los de acceso solo se pueden consumir una vez.
+
+### Referencia de operaciones
+
 - **Cuenta.** `POST /auth/login` recibe usuario y contraseña. Si devuelve `enroll`, usa el QR o la clave manual. `POST /auth/totp` y `POST /auth/recovery` reciben `{ "code": "…" }` y rotan la cookie. `GET /auth/me` exige una sesión verificada.
 - **Gestión de cuenta.** Con sesión verificada y la contraseña actual: `POST /auth/password` `{ currentPassword, newPassword }` rota la contraseña y revoca las demás sesiones; `POST /auth/recovery/regenerate` `{ currentPassword }` emite códigos nuevos; `POST /auth/totp/enroll` `{ currentPassword }` devuelve `qr` y `setupKey`, y `POST /auth/totp/confirm` `{ code }` activa el nuevo autenticador y devuelve códigos; `POST /auth/2fa/disable` `{ currentPassword, code }` desactiva la verificación en dos pasos; `POST /auth/sessions/revoke-all` cierra todas las sesiones salvo la actual. La contraseña nueva debe tener 8–256 caracteres.
 - **Auditoría.** `GET /audit?cursor=…&limit=…` devuelve la actividad del propietario, más reciente primero y paginada por cursor. `limit` acepta de 1 a 50 y vale 50 por defecto.
