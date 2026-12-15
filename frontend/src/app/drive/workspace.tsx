@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { animate, stagger } from 'animejs';
 import {
-  ArrowLeft, ArrowUpFromLine, ChevronRight, Copy, Download, Eye, FileJson, Folder, FolderInput, FolderPlus,
+  Film, ArrowLeft, ArrowUpFromLine, ChevronRight, Copy, Download, Eye, FileJson, Folder, FolderInput, FolderPlus,
   Grid2X2, HardDrive, Image as ImageIcon, ImageOff, Images, Link2, List, ListChecks, LogOut, PanelLeftClose,
   PanelLeftOpen, Pencil, RotateCcw, Search, SlidersHorizontal, Settings as SettingsIcon, Trash2, X, type LucideIcon,
 } from 'lucide-react';
@@ -27,6 +27,7 @@ import { ConfirmationPassword } from './security';
 import { StoragePanel } from './storage';
 import { drivePath, driveRouteFromPathname, type DriveRoute, type DriveView } from './routes';
 import { TransferSummary, Transfers, WorkerMetrics } from '@/components/transfers';
+import { SearchAssistant } from './search-assistant';
 import { useListingOptions } from './use-listing-options';
 import { useTransfers } from '@/hooks/use-transfers';
 import { useI18n } from '@/i18n/provider';
@@ -76,7 +77,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     localStorage.setItem('nuvex-sidebar', next ? 'open' : 'closed');
   }
   const [lastFolderPath, setLastFolderPath] = useState<Entry[]>([]);
-  const { filter, search, changeSearch, sort, typeFilter, dateFilter, sizeFilter, updateOptions } = useListingOptions();
+  const { filter, search, changeSearch, sort, typeFilter, dateFilter, sizeFilter, updateOptions, applyFilters } = useListingOptions();
   const searchBox = useRef<HTMLInputElement>(null);
   const sheet = useRef<HTMLDialogElement>(null);
   const [compact, setCompact] = useState(false);
@@ -89,7 +90,11 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     media.addEventListener('change', sync);
     return () => media.removeEventListener('change', sync);
   }, []);
-  const [layout, setLayout] = useState<'list' | 'grid'>('list');
+  const gallery = view === 'gallery';
+  const [fileLayout, setFileLayout] = useState<'list' | 'grid'>('list');
+  const [galleryLayout, setGalleryLayout] = useState<'list' | 'grid'>('grid');
+  const [layout, setLayout] = gallery ? [galleryLayout, setGalleryLayout] : [fileLayout, setFileLayout];
+  const month = useMemo(() => new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }), [locale]);
   const [undoRows, setUndoRows] = useState<Entry[]>([]);
   const [trashError, setTrashError] = useState('');
   const [changingTrash, setChangingTrash] = useState(false);
@@ -528,14 +533,14 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   if (expired || !me.data) return <main className="session-check"><Brand /><p role={me.error ? 'alert' : 'status'}>{me.error ? message(me.error) : t('drive.opening')}</p></main>;
 
   const filterControls = <>
-    <select aria-label={t('drive.filterTypeAria')} value={typeFilter} onChange={(event) => { updateOptions({ type: event.target.value }); }}>
+    {!gallery && <select aria-label={t('drive.filterTypeAria')} value={typeFilter} onChange={(event) => { updateOptions({ type: event.target.value }); }}>
       <option value="">{t('drive.filterTypeAll')}</option>
       <option value="folder">{t('drive.folder')}</option>
       <option value="file">{t('drive.filterFile')}</option>
       <option value="image">{t('drive.filterImage')}</option>
       <option value="video">{t('drive.filterVideo')}</option>
       <option value="audio">{t('drive.filterAudio')}</option>
-    </select>
+    </select>}
     <select aria-label={t('drive.filterDateAria')} value={dateFilter} onChange={(event) => { updateOptions({ date: event.target.value }); }}>
       <option value="">{t('drive.filterDateAny')}</option>
       <option value="week">{t('drive.filterDateWeek')}</option>
@@ -586,6 +591,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
           </div>
           <div className="topbar-tools">
             {showListing && <label className="search"><Search size={17} /><input ref={searchBox} type="search" maxLength={200} aria-keyshortcuts="Control+k Meta+k" aria-label={t('drive.searchAria')} placeholder={t('drive.searchPlaceholder')} value={search} onChange={(event) => { changeSearch(event.target.value); setSelected([]); }} /><kbd>Ctrl K</kbd></label>}
+            {view === 'files' && <SearchAssistant apply={applyFilters} />}
             <TransferSummary transfers={transfers.transfers} open={() => router.push(drivePath('transfers'))} />
           </div>
         </div>
@@ -628,8 +634,15 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
           <Link className="secondary" href={drivePath('files')}>{t('drive.section.files')}</Link>
         </div>}
         {showListing && folderReady && <div ref={listing}>
+          {gallery && <div className="gallery-types" role="group" aria-label={t('drive.filterTypeAria')}>
+            {(['', 'image', 'video'] as const).map(type => <button type="button" key={type} aria-pressed={typeFilter === type}
+              onClick={() => updateOptions({ type })}>
+              {type === 'image' ? <ImageIcon size={16} /> : type === 'video' ? <Film size={16} /> : <Images size={16} />}
+              {t(type === 'image' ? 'listing.images' : type === 'video' ? 'listing.videos' : 'drive.filterTypeAll')}
+            </button>)}
+          </div>}
           <div className="listing-tools">
-            <span>{active.length ? t(active.length === 1 ? 'drive.selectedOne' : 'drive.selectedOther', { count: active.length }) : filter ? t('drive.resultsFor', { query: filter }) : t('drive.content')}</span>
+            <span>{active.length ? t(active.length === 1 ? 'drive.selectedOne' : 'drive.selectedOther', { count: active.length }) : filter ? t('drive.resultsFor', { query: filter }) : t('listing.onPage', { count: rows.length })}</span>
             <div className="actions">
               {compact ? <>
                 <button type="button" aria-haspopup="dialog" className="secondary" onClick={() => sheet.current?.showModal()}>
@@ -700,13 +713,25 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
             <h2>{filter || filters.active ? t('drive.emptyNoResults') : view === 'trash' ? t('drive.emptyTrash') : view === 'gallery' ? t('drive.emptyGallery') : t('drive.emptyFolder')}</h2>
             {view === 'files' && !filter && !filters.active && <p>{t('drive.emptyHint')}</p>}
           </div>}
-          {rows.length > 0 && <div className={'entries ' + (layout === 'grid' || view === 'gallery' ? 'grid-view' : 'list-view')}>
-            {rows.map((row) => {
+          {rows.length > 0 && <div className={'entries ' + layout + '-view' + (gallery ? ' gallery-entries' : '')}>
+            {layout === 'list' && <div className="list-columns">
+              {(['name', 'size', 'recent'] as const).map(column => <button key={column} type="button"
+                aria-pressed={sort === column} onClick={() => updateOptions({ sort: column })}>
+                {t(column === 'recent' ? 'listing.modified' : column === 'size' ? 'drive.sortSize' : 'drive.sortName')}
+                {sort === column && <span aria-hidden="true">{column === 'name' ? '↑' : '↓'}</span>}
+              </button>)}
+            </div>}
+            {rows.map((row, index) => {
+              const group = gallery && sort === 'recent' && layout === 'grid' ? month.format(new Date(row.updatedAt)) : '';
+              const showGroup = group && (!index || month.format(new Date(rows[index - 1].updatedAt)) !== group);
               const label = <>
                 <FileVisual row={row} />
-                <span><strong title={row.name}>{row.name}</strong><small>{row.kind === 'folder' ? t('drive.folder') : formatBytes(row.size, locale)}{row.mediaStatus === 'failed' ? ' · ' + t('drive.mediaFailed') : ''}</small></span>
+                {gallery && row.mime.startsWith('video/') && <span className="gallery-video"><Film size={15} />{t('drive.filterVideo')}</span>}
+                <span><strong title={row.name}>{row.name}</strong><small><span className="entry-meta">{row.kind === 'folder' ? t('drive.folder') : formatBytes(row.size, locale)}</span>{row.mediaStatus === 'failed' ? ' · ' + t('drive.mediaFailed') : isProcessing(row) ? ' · ' + t('drive.processing') : ''}</small></span>
               </>;
-              return <article key={row.id}
+              return <Fragment key={row.id}>
+              {showGroup && <h2 className="gallery-month">{group}</h2>}
+              <article
                 className={[selected.includes(row.id) ? 'row-selected' : '', draggingId === row.id ? 'row-dragging' : '', dropFolderId === row.id ? 'row-drop' : ''].filter(Boolean).join(' ')}
                 draggable={view !== 'trash'}
                 onClickCapture={event => {
@@ -726,13 +751,14 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
                 {row.kind === 'folder' && view !== 'trash'
                   ? <Link className="entry-button" href={drivePath('files', row.id)} prefetch={false}>{label}</Link>
                   : <button className="entry-button" onClick={() => openRow(row)} disabled={view === 'trash'}>{label}</button>}
-                {row.location != null && view === 'files' && <Link className="result-location"
+                {row.location != null && (view === 'files' || gallery) && <Link className="result-location"
                   href={drivePath('files', row.parentId)} prefetch={false} title={row.location || t('drive.section.files')}>
                   <Folder size={14} aria-hidden="true" /><span>{row.location || t('drive.section.files')}</span>
                 </Link>}
+                {layout === 'list' && <span className="entry-size">{row.kind === 'folder' ? '—' : formatBytes(row.size, locale)}</span>}
                 <time dateTime={row.updatedAt}>{new Date(row.updatedAt).toLocaleDateString(locale)}</time>
                 <RowMenu label={t('drive.rowActions')}>{rowActions(row)}</RowMenu>
-              </article>;
+              </article></Fragment>;
             })}
           </div>}
           <Pagination page={pageIndex} pages={loadedPages} hasNext={Boolean(entries.hasNextPage)}

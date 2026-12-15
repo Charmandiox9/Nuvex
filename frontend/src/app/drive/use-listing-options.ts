@@ -10,7 +10,7 @@ function option(value: string | null, choices: string[]) {
 function updateOptions(values: Partial<Record<'q' | 'type' | 'date' | 'size' | 'sort', string>>) {
   const url = new URL(window.location.href);
   for (const [key, value] of Object.entries(values)) {
-    if (value && !(key === 'sort' && value === 'name')) url.searchParams.set(key, value);
+    if (value && !(key === 'sort' && value === (url.pathname.endsWith('/gallery') ? 'recent' : 'name'))) url.searchParams.set(key, value);
     else url.searchParams.delete(key);
   }
   window.history.replaceState(null, '', url);
@@ -19,6 +19,7 @@ function updateOptions(values: Partial<Record<'q' | 'type' | 'date' | 'size' | '
 export function useListingOptions() {
   const pathname = usePathname();
   const params = useSearchParams();
+  const gallery = pathname.endsWith('/gallery');
   const filter = (params.get('q') ?? '').slice(0, 200);
   const [search, setSearch] = useState(filter);
   const timer = useRef<number | undefined>(undefined);
@@ -35,8 +36,13 @@ export function useListingOptions() {
 
   return {
     filter, search, changeSearch, updateOptions,
-    sort: option(params.get('sort'), ['recent', 'size']) || 'name',
-    typeFilter: option(params.get('type'), ['folder', 'file', 'image', 'video', 'audio']),
+    applyFilters(values: Record<'q' | 'type' | 'date' | 'size' | 'sort', string>) {
+      window.clearTimeout(timer.current);
+      setSearch(values.q);
+      updateOptions(values);
+    },
+    sort: option(params.get('sort'), ['name', 'recent', 'size']) || (gallery ? 'recent' : 'name'),
+    typeFilter: option(params.get('type'), gallery ? ['image', 'video'] : ['folder', 'file', 'image', 'video', 'audio']),
     dateFilter: option(params.get('date'), ['week', 'month', 'year']),
     sizeFilter: option(params.get('size'), ['small', 'medium', 'large']),
   };
