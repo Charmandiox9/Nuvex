@@ -118,5 +118,5 @@ test('abre el visor, navega con el teclado y cierra', async ({ page }) => {
     try { await element.play(); return !element.paused; }
     catch { return false; }
   });
-  if (played) await expect(videoElement).toHaveJSProperty('paused', false);
+  if (played) await expect.poll(() => videoElement.evaluate(element => !element.paused || element.ended)).toBe(true);
 });

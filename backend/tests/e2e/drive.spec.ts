@@ -156,7 +156,7 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
   await expect(page.getByRole('checkbox', { name: 'Seleccionar apuntes.txt', exact: true })).toBeVisible();
   await expect(page.getByRole('checkbox', { name: 'Seleccionar apuntes (2).txt', exact: true })).toBeVisible();
   await page.getByRole('checkbox', { name: 'Seleccionar nota.txt' }).check();
-  await page.getByRole('button', { name: 'Renombrar' }).click();
+  await page.getByRole('button', { name: 'Renombrar', exact: true }).click();
   await page.getByLabel('Nombre', { exact: true }).fill('renombrado.txt');
   await page.getByRole('dialog').getByRole('button', { name: 'Renombrar' }).click();
   await page.getByRole('checkbox', { name: 'Seleccionar renombrado.txt' }).check();

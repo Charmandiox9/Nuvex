@@ -834,11 +834,11 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
                 </Link>}
                 {layout === 'list' && view !== 'trash' && <div className="row-quick-actions">
                   <a className="icon-button" href={row.kind === 'file' ? content(row.id) : '/api/v1/entries/' + row.id + '/archive'}
-                    aria-label={t(row.kind === 'file' ? 'drive.download' : 'drive.downloadFolder')}
+                    aria-label={`${t(row.kind === 'file' ? 'drive.download' : 'drive.downloadFolder')}: ${row.name}`}
                     title={t(row.kind === 'file' ? 'drive.download' : 'drive.downloadFolder')}><Download size={15} /></a>
-                  <button type="button" className="icon-button" aria-label={t('drive.op.share')} title={t('drive.op.share')}
+                  <button type="button" className="icon-button" aria-label={`${t('drive.op.share')}: ${row.name}`} title={t('drive.op.share')}
                     onClick={() => openOp('share', [row])}><Link2 size={15} /></button>
-                  <button type="button" className="icon-button" aria-label={t('drive.op.rename')} title={t('drive.op.rename')}
+                  <button type="button" className="icon-button" aria-label={`${t('drive.op.rename')}: ${row.name}`} title={t('drive.op.rename')}
                     onClick={() => openOp('rename', [row])}><Pencil size={15} /></button>
                 </div>}
                 {layout === 'list' && <span className="entry-size">{row.kind === 'folder' ? '—' : formatBytes(row.size, locale)}</span>}
