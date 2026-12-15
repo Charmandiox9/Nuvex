@@ -323,6 +323,40 @@ suite('REST y PostgreSQL con almacenamiento real', () => {
     await write(client, 'post', '/imports').send({ items: [{ url: 'http://127.0.0.1/archivo' }] }).expect(400);
   });
 
+  test('solo envía a DeepSeek la consulta confirmada y valida las propuestas', async () => {
+    const path = '/imports/deepseek/filters';
+    const prompt = 'Videos de esta semana';
+    const proposal = { q: '', type: 'video', date: 'week', size: '', sort: 'recent' };
+    const provider = jest.spyOn(global, 'fetch').mockImplementation(async () => {
+      throw new Error('Solicitud no prevista');
+    });
+    const answer = data => provider.mockResolvedValueOnce({
+      ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(data) } }] }),
+    });
+    const search = body => write(client, 'post', path).send(body);
+    try {
+      await write(request(server), 'post', path).send({ prompt, confirmed: true }).expect(401);
+      await search({ prompt, confirmed: true }).expect(400);
+      await write(client, 'put', '/imports/deepseek').send({ key: 'fixture-deepseek-local' }).expect(204);
+      await search({ prompt, confirmed: false }).expect(400);
+      await search({ prompt: '   ', confirmed: true }).expect(400);
+      await search({ prompt: 'a'.repeat(301), confirmed: true }).expect(400);
+      expect(provider).not.toHaveBeenCalled();
+      answer(proposal);
+      const result = await search({ prompt, confirmed: true }).expect(200);
+      expect(result.body).toEqual(proposal);
+      const { messages } = JSON.parse(provider.mock.calls[0][1].body);
+      expect(messages).toEqual([{ role: 'system', content: expect.any(String) }, { role: 'user', content: prompt }]);
+      for (const bad of [{ ...proposal, action: 'trash' }, { ...proposal, type: 'other' }, { ...proposal, q: ['x'] }, null]) {
+        answer(bad);
+        await search({ prompt, confirmed: true }).expect(502);
+      }
+    } finally {
+      provider.mockRestore();
+      await write(client, 'delete', '/imports/deepseek').expect(204);
+    }
+  });
+
   const remoteFixture = process.env.NUVEX_IMPORT_TEST_URL;
   (remoteFixture ? test : test.skip)('descarga un enlace confirmado y deduplica el lote', async () => {
     const started = await write(client, 'post', '/imports').send({

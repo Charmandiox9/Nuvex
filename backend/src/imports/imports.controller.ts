@@ -1,8 +1,8 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Req } from '@nestjs/common';
-import { ApiCookieAuth, ApiTags } from '@nestjs/swagger';
+import { ApiCookieAuth, ApiOkResponse, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { AuthService } from '../auth/auth.service';
-import { ApiKey, Batch, Input, Suggestion } from './imports.dto';
+import { ApiKey, Batch, FilterProposal, FilterRequest, Input, Suggestion } from './imports.dto';
 import { ImportsService } from './imports.service';
 
 @ApiTags('Importaciones')
@@ -52,6 +52,16 @@ export class ImportController {
   @Post('deepseek/test')
   async test(@Req() req: Request) {
     return this.imports.test(await this.owner(req));
+  }
+
+  @Post('deepseek/filters') @HttpCode(200)
+  @ApiOkResponse({ type: FilterProposal, description: 'Filtros propuestos sin consultar los archivos.' })
+  @ApiResponse({ status: 400, description: 'Falta la clave, la consulta o la confirmación.' })
+  @ApiResponse({ status: 401, description: 'Se requiere una sesión verificada.' })
+  @ApiResponse({ status: 429, description: 'Demasiadas consultas a DeepSeek.' })
+  @ApiResponse({ status: 502, description: 'Respuesta del proveedor no válida.' })
+  async filters(@Req() req: Request, @Body() body: FilterRequest): Promise<FilterProposal> {
+    return this.imports.filters(await this.owner(req), body.prompt);
   }
 
   @Post('deepseek/suggest')
