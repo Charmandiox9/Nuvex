@@ -85,4 +85,9 @@ export class GuestController {
   content(@Param('shareId') shareId: string, @Param('id') id: string, @Req() req: Request, @Res() res: Response, @Query('mode') mode = 'preview') {
     return this.shares.content(shareId, id, req, res, mode);
   }
+
+  @Get('archive') @ApiCookieAuth('guest')
+  archive(@Param('shareId') shareId: string, @Req() req: Request, @Res() res: Response, @Query('entry') entryId?: string) {
+    return this.shares.archive(shareId, req, res, entryId);
+  }
 }

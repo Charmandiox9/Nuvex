@@ -202,11 +202,28 @@ export class SharesService {
       if (!claimed.count) throw new AppException('share.downloadsExhausted', 'Se alcanzó el límite de descargas de este enlace.', 403);
     }
     if (share.allowDownload) return this.files.content(share.ownerId, id, mode, req, res);
+    if (mode === 'thumb' && (row.posterKey || row.previewKey)) {
+      return this.files.stream(res, req, (row.posterKey ?? row.previewKey)!, 'image/webp');
+    }
     if (row.mime.startsWith('audio/')) {
       if (!row.objectKey) throw new NotFoundException('Archivo no disponible.');
       return this.files.stream(res, req, row.objectKey, row.mime);
     }
     const mime = row.mime.startsWith('video/') ? 'video/mp4' : 'image/webp';
     return this.files.stream(res, req, 'guest/' + session.id + '/' + id, mime);
+  }
+
+  async archive(shareId: string, req: Request, res: Response, entryId?: string) {
+    const { share, row } = await this.allowed(shareId, req, entryId);
+    if (!share.allowDownload) throw new AppException('share.downloadsDisabled', 'El propietario deshabilitó las descargas.', 403);
+    if (row.kind !== 'folder') throw new AppException('files.notFolder', 'Solo se pueden descargar carpetas.', 400);
+    if (share.maxDownloads != null) {
+      const claimed = await this.db.client.share.updateMany({
+        where: { id: shareId, downloads: { lt: share.maxDownloads } },
+        data: { downloads: { increment: 1 } },
+      });
+      if (!claimed.count) throw new AppException('share.downloadsExhausted', 'Se alcanzó el límite de descargas de este enlace.', 403);
+    }
+    return this.files.archive(share.ownerId, row.id, res);
   }
 }

@@ -3,9 +3,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useParams } from 'next/navigation';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, Download, File, Folder, LockKeyhole } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Download, File, Folder, LockKeyhole, ArrowRight } from 'lucide-react';
 import { Brand } from '@/components/brand';
+import { isPdfPreviewable, isTextPreviewable, MediaViewer } from '@/components/media-viewer';
 import { Pagination } from '@/components/pagination';
+import { Skeleton } from '@/components/skeleton';
 import { ApiError, api } from '@/lib/api';
 import { formatBytes, message } from '@/lib/format';
 import type { Entry, Page } from '@/types/entry';
@@ -22,6 +24,7 @@ export default function SharePageView() {
   const [path, setPath] = useState<Entry[]>([]);
   const [page, setPage] = useState(1);
   const [preview, setPreview] = useState<Entry>();
+  const [viewerIndex, setViewerIndex] = useState<number>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
@@ -48,6 +51,7 @@ export default function SharePageView() {
     setPath([]);
     setPage(1);
     setPreview(undefined);
+    setViewerIndex(undefined);
     setReady(false);
     setError(message(query.error));
     void cache.resetQueries({ queryKey: ['guest', shareId] });
@@ -64,6 +68,15 @@ export default function SharePageView() {
     setPage(target);
   }
   const fileUrl = (row: Entry, mode: string) => '/api/v1' + scope + '/content/' + row.id + '?mode=' + mode;
+  const canPreviewRow = (row: Entry) => row.kind === 'file' && (
+    row.mime.startsWith('image/') || row.mime.startsWith('video/') || row.mime.startsWith('audio/')
+    || (Boolean(data?.allowDownload) && (isTextPreviewable(row) || isPdfPreviewable(row)))
+  );
+  const viewerItems = rows.filter(canPreviewRow);
+  function openViewer(row: Entry) {
+    const idx = viewerItems.findIndex(item => item.id === row.id);
+    if (idx >= 0) setViewerIndex(idx);
+  }
   async function redeem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const code = new FormData(event.currentTarget).get('code');
@@ -73,19 +86,28 @@ export default function SharePageView() {
     finally { setBusy(false); }
   }
   async function prepare(row: Entry) {
+    if (row.mime.startsWith('audio/') || (data?.allowDownload && (isTextPreviewable(row) || isPdfPreviewable(row) || row.mediaStatus === 'ready' || row.hasPreview))) {
+      openViewer(row);
+      return;
+    }
     setPreview(row); setReady(false); setError(''); setBusy(true);
     try {
       const response = await api<{ ready: boolean; error?: string }>(scope + '/preview/' + row.id, 'POST');
       if (response.error) throw new Error(response.error);
       setReady(response.ready);
-      if (!response.ready) setError(t('guest.previewPending'));
+      if (response.ready) openViewer(row);
+      else setError(t('guest.previewPending'));
     } catch (error) { setError(message(error)); }
     finally { setBusy(false); }
   }
   return <main className="guest">
     <header><Brand /></header>
     <section className="panel guest-panel">
-      {query.isPending && <p role="status">{t('guest.checking')}</p>}
+      {query.isPending && <div className="stack" role="status" aria-label={t('guest.checking')}>
+        <Skeleton width="45%" height={20} />
+        <Skeleton width="72%" height={14} />
+        <Skeleton width="100%" height={42} rounded={9} />
+      </div>}
       {!data && query.error && (!(query.error instanceof ApiError) || query.error.status !== 403) && <p className="error" role="alert">{message(query.error)}</p>}
       {!data && query.error instanceof ApiError && query.error.status === 403 && <>
         <div className="login-icon"><LockKeyhole size={20} /></div>
@@ -99,24 +121,50 @@ export default function SharePageView() {
         </form>
       </>}
       {data && !query.error && <>
-        {path.length > 0 && <button className="text-button" onClick={() => { setPath(path.slice(0, -1)); setPage(1); setPreview(undefined); setError(''); }}><ArrowLeft size={16} /> {t('guest.back')}</button>}
+        {path.length > 0 && <nav className="folder-trail" aria-label={t('drive.location')}>
+          <button type="button" className="text-button" onClick={() => { setPath([]); setPage(1); setPreview(undefined); setError(''); }}>
+            <ArrowLeft size={16} /> {t('guest.root')}
+          </button>
+          {path.slice(0, -1).map((folder, index) => <button type="button" key={folder.id} className="text-button"
+            onClick={() => { setPath(path.slice(0, index + 1)); setPage(1); setPreview(undefined); setError(''); }}>
+            <ChevronRight size={14} /><span>{folder.name}</span>
+          </button>)}
+        </nav>}
         <h1>{data.entry.name}</h1>
-        <p>{t('guest.accessUntil', { time: new Date(data.expiresAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) })}</p>
+        <p>{t('guest.accessUntil', { time: new Date(data.expiresAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) })}</p>
+        {data.allowDownload && data.entry.kind === 'folder' && <div className="actions">
+          <a className="secondary" href={'/api/v1' + scope + '/archive' + (path.length ? '?entry=' + encodeURIComponent(path.at(-1)!.id) : '')}>
+            <Download size={16} /> {t('drive.downloadFolder')}
+          </a>
+        </div>}
         {error && <p className="error" role="status">{error}</p>}
         {data.entry.kind === 'folder' && !loaded.some((item) => item.items.length) && <p>{t('guest.folderEmpty')}</p>}
         {rows.map((row) => <article className="transfer" key={row.id}>
-          <div className="actions">{row.kind === 'folder' ? <Folder size={18} /> : <File size={18} />}<strong>{row.name}</strong>{row.kind === 'file' && <small>{formatBytes(row.size, locale)}</small>}</div>
           <div className="actions">
-            {row.kind === 'folder' && <button className="secondary" onClick={() => { setPreview(undefined); setError(''); setPath([...path, row]); setPage(1); }}>{t('guest.openFolder')}</button>}
-            {row.kind === 'file' && (row.mime.startsWith('image/') || row.mime.startsWith('video/')) && <button className="secondary" disabled={busy} onClick={() => void prepare(row)}>{preview?.id === row.id && !ready ? t('guest.checkPreview') : t('guest.preview')}</button>}
+            {row.kind === 'folder'
+              ? <Folder size={18} />
+              : row.hasPreview && (row.mime.startsWith('image/') || row.mime.startsWith('video/'))
+                ? <img className="guest-thumb" src={fileUrl(row, 'thumb')} alt="" />
+                : <File size={18} />}
+            <strong>{row.name}</strong>
+            {row.kind === 'file' && <small>{formatBytes(row.size, locale)}</small>}
+          </div>
+          <div className="actions">
+            {row.kind === 'folder' && <button className="secondary" onClick={() => { setPreview(undefined); setViewerIndex(undefined); setError(''); setPath([...path, row]); setPage(1); }}>{t('guest.openFolder')}</button>}
+            {canPreviewRow(row) && <button className="secondary" disabled={busy} onClick={() => void prepare(row)}>{preview?.id === row.id && !ready ? t('guest.checkPreview') : t('guest.preview')}</button>}
             {data.allowDownload && row.kind === 'file' && <a className="secondary" href={fileUrl(row, 'download')}><Download size={16} /> {t('guest.download')}</a>}
           </div>
         </article>)}
         <Pagination page={current} pages={pages} hasNext={Boolean(query.hasNextPage)}
           busy={query.isFetchingNextPage} onSelect={(target) => void goToPage(target)} />
-        {ready && preview && <div className="preview">
-          {preview.mime.startsWith('video/') ? <video src={fileUrl(preview, 'preview')} controls preload="metadata" playsInline /> : <img src={fileUrl(preview, 'preview')} alt={preview.name} />}
-        </div>}
+        {viewerIndex !== undefined && viewerItems[viewerIndex] && <MediaViewer
+          items={viewerItems}
+          index={viewerIndex}
+          fetchEntry={false}
+          canDownload={data.allowDownload}
+          resolveUrl={(entry, mode) => fileUrl(entry, mode === 'thumb' ? 'thumb' : (mode ?? 'preview'))}
+          onClose={() => setViewerIndex(undefined)}
+          onIndexChange={setViewerIndex} />}
       </>}
       {data && query.error && <p className="error" role="alert">{message(query.error)}</p>}
     </section>
