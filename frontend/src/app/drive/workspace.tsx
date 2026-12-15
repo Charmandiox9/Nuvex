@@ -556,35 +556,6 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     });
   }
 
-  if (expired || !me.data) return <main className="session-check"><Brand /><p role={me.error ? 'alert' : 'status'}>{me.error ? message(me.error) : t('drive.opening')}</p></main>;
-
-  const filterControls = <>
-    {!gallery && <select aria-label={t('drive.filterTypeAria')} value={typeFilter} onChange={(event) => { updateOptions({ type: event.target.value }); }}>
-      <option value="">{t('drive.filterTypeAll')}</option>
-      <option value="folder">{t('drive.folder')}</option>
-      <option value="file">{t('drive.filterFile')}</option>
-      <option value="image">{t('drive.filterImage')}</option>
-      <option value="video">{t('drive.filterVideo')}</option>
-      <option value="audio">{t('drive.filterAudio')}</option>
-    </select>}
-    <select aria-label={t('drive.filterDateAria')} value={dateFilter} onChange={(event) => { updateOptions({ date: event.target.value }); }}>
-      <option value="">{t('drive.filterDateAny')}</option>
-      <option value="week">{t('drive.filterDateWeek')}</option>
-      <option value="month">{t('drive.filterDateMonth')}</option>
-      <option value="year">{t('drive.filterDateYear')}</option>
-    </select>
-    <select aria-label={t('drive.filterSizeAria')} value={sizeFilter} onChange={(event) => { updateOptions({ size: event.target.value }); }}>
-      <option value="">{t('drive.filterSizeAny')}</option>
-      <option value="small">{t('drive.filterSizeSmall')}</option>
-      <option value="medium">{t('drive.filterSizeMedium')}</option>
-      <option value="large">{t('drive.filterSizeLarge')}</option>
-    </select>
-    {filters.active && <button type="button" className="text-button" onClick={() => { updateOptions({ type: '', date: '', size: '' }); }}>{t('drive.filterClear')}</button>}
-    <select aria-label={t('drive.sortAria')} value={sort} onChange={(event) => updateOptions({ sort: event.target.value })}>
-      <option value="name">{t('drive.sortName')}</option><option value="recent">{t('drive.sortRecent')}</option><option value="size">{t('drive.sortSize')}</option>
-    </select>
-  </>;
-
   useEffect(() => {
     if (!showListing || !folderReady || !rows.length) return;
     function onListingKey(event: KeyboardEvent) {
@@ -629,6 +600,35 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     window.addEventListener('keydown', onListingKey);
     return () => window.removeEventListener('keydown', onListingKey);
   }, [active, changingTrash, folderReady, router, rows, showListing, view, viewerId]);
+
+  if (expired || !me.data) return <main className="session-check"><Brand /><p role={me.error ? 'alert' : 'status'}>{me.error ? message(me.error) : t('drive.opening')}</p></main>;
+
+  const filterControls = <>
+    {!gallery && <select aria-label={t('drive.filterTypeAria')} value={typeFilter} onChange={(event) => { updateOptions({ type: event.target.value }); }}>
+      <option value="">{t('drive.filterTypeAll')}</option>
+      <option value="folder">{t('drive.folder')}</option>
+      <option value="file">{t('drive.filterFile')}</option>
+      <option value="image">{t('drive.filterImage')}</option>
+      <option value="video">{t('drive.filterVideo')}</option>
+      <option value="audio">{t('drive.filterAudio')}</option>
+    </select>}
+    <select aria-label={t('drive.filterDateAria')} value={dateFilter} onChange={(event) => { updateOptions({ date: event.target.value }); }}>
+      <option value="">{t('drive.filterDateAny')}</option>
+      <option value="week">{t('drive.filterDateWeek')}</option>
+      <option value="month">{t('drive.filterDateMonth')}</option>
+      <option value="year">{t('drive.filterDateYear')}</option>
+    </select>
+    <select aria-label={t('drive.filterSizeAria')} value={sizeFilter} onChange={(event) => { updateOptions({ size: event.target.value }); }}>
+      <option value="">{t('drive.filterSizeAny')}</option>
+      <option value="small">{t('drive.filterSizeSmall')}</option>
+      <option value="medium">{t('drive.filterSizeMedium')}</option>
+      <option value="large">{t('drive.filterSizeLarge')}</option>
+    </select>
+    {filters.active && <button type="button" className="text-button" onClick={() => { updateOptions({ type: '', date: '', size: '' }); }}>{t('drive.filterClear')}</button>}
+    <select aria-label={t('drive.sortAria')} value={sort} onChange={(event) => updateOptions({ sort: event.target.value })}>
+      <option value="name">{t('drive.sortName')}</option><option value="recent">{t('drive.sortRecent')}</option><option value="size">{t('drive.sortSize')}</option>
+    </select>
+  </>;
 
   return <main className={'drive' + (sidebarOpen ? '' : ' sidebar-collapsed')}>
     <aside className="sidebar">
