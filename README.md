@@ -7,25 +7,26 @@ Conserva los originales, genera derivados para navegar y reproducir, y mantén l
 ## Características
 
 **Archivos y carpetas**
-- Árbol de carpetas con **icono personalizado** (imagen propia).
-- Subidas por bloques, reanudables y **concurrentes**; arrastrar y soltar archivos y **carpetas del sistema**.
+- Árbol de carpetas con **icono personalizado** (imagen propia) y creación rápida de **notas Markdown**.
+- Subidas por bloques, reanudables, **concurrentes** y con detección de duplicados; arrastrar y soltar archivos y **carpetas del sistema**.
 - Mover, copiar, renombrar, restaurar y borrar; papelera con **purga automática a los 30 días**.
-- Búsqueda global por nombre y **filtros** por tipo, fecha y tamaño.
-- Vista de lista y de cuadrícula; descarga de una carpeta completa en **ZIP**.
+- Búsqueda global por nombre, **filtros** por tipo, fecha y tamaño, y **búsqueda asistida con DeepSeek** (opcional).
+- Vista de lista y de cuadrícula, acciones rápidas, atajos de teclado (`Ctrl/Cmd + K`, `↑`/`↓`, `Enter`, `F2`, `Ctrl/Cmd + A`, `Supr`) y descarga de carpetas en **ZIP**.
+- Panel de **Almacenamiento** con cuota, espacio libre del volumen, desglose por categoría, detector de **duplicados** y reintento masivo de vistas previas fallidas.
 
-**Medios**
-- Miniaturas y vista previa de imágenes; póster y reproducción de video (transcodificación y streaming por rangos).
+**Medios y documentos**
+- Miniaturas y vista previa de imágenes; póster y reproducción de vídeo (transcodificación y streaming por rangos).
 - Compresión reversible de JPEG en el servidor cuando ahorra espacio. Las descargas reconstruyen el `.jpg` original byte por byte.
-- Reproductor de audio.
-- **Visor a pantalla completa** (galería): siguiente/anterior, teclado, swipe, zoom y descarga.
+- Reproductor de audio y previsualización en línea de **PDF** y archivos de **texto/código/Markdown**.
+- **Visor a pantalla completa**: siguiente/anterior, tira de miniaturas, teclado, swipe, zoom, rotación y atajos de reproducción.
 
 **Compartir**
 - Enlaces para invitados con **código**, vencimiento, canjes limitados, permiso de descarga y **tope de descargas**.
-- **QR** del enlace y envío por **email** (Resend, opcional).
-- Derivados de invitado con **marca de agua** y limpieza al vencer.
+- Indicador de enlace activo en el explorador con gestión rápida, **QR** del enlace y envío por **email** (Resend, opcional).
+- Vista de invitado con **lightbox**, miniaturas, descarga de carpetas en **ZIP** (cuando está permitida) y derivados con **marca de agua**.
 
 **Importaciones**
-- Importación desde URLs a partir de un JSON, con protección **SSRF** y **sugerencias de nombre/categoría con DeepSeek** (opcional).
+- Importación desde URLs a partir de un JSON con selector/creador de **carpeta destino**, protección **SSRF** y **sugerencias de nombre/categoría con DeepSeek** (opcional).
 
 **Seguridad y plataforma**
 - Contraseña (Argon2) + **TOTP** y códigos de recuperación; gestión de cuenta (cambiar contraseña, re‑enrolar TOTP, regenerar códigos, desactivar 2FA, cerrar sesiones).
@@ -118,7 +119,7 @@ Variables en `backend/.env` (ver `backend/.env.example`):
 | `POSTGRES_PASSWORD` | Contraseña de PostgreSQL (hexadecimal). |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Credenciales del S3 de SeaweedFS. |
 | `NUVEX_QUOTA_BYTES` | Cuota de almacenamiento (por defecto 100 GiB). |
-| `DEEPSEEK_MODEL` | Modelo de sugerencias; la clave se guarda en Ajustes. |
+| `DEEPSEEK_MODEL` | Modelo de DeepSeek para búsqueda asistida y sugerencias (por defecto `deepseek-flash`); la clave se guarda cifrada en Ajustes. |
 | `NUVEX_LOG_JSON` | `1` activa logs JSON estructurados (por defecto, legibles). |
 | `RESEND_API_KEY` / `NUVEX_ALERT_FROM` / `NUVEX_ALERT_TO` | Alertas y envío de enlaces por email (opcional). |
 
@@ -164,20 +165,11 @@ frontend/
   public/         # manifest, service worker e iconos (PWA)
   DESIGN.md       # sistema de diseño
 AGENTS.md         # convenciones de desarrollo
-ROADMAP.md        # plan de trabajo por fases
 ```
 
-## Pruebas y verificación
+## Pruebas
 
-```bash
-pnpm lint
-pnpm typecheck
-pnpm build
-pnpm test        # unitarias (backend + frontend)
-pnpm test:e2e    # e2e (con PostgreSQL, Redis, SeaweedFS y Chromium)
-```
-
-Las pruebas de integración del backend usan `NUVEX_INTEGRATION=1` y servicios locales. Las e2e arrancan la API y la web y usan Chromium.
+Las pruebas de integración del backend usan `NUVEX_INTEGRATION=1` con PostgreSQL, Redis y SeaweedFS locales; las E2E (`pnpm test:e2e`) arrancan la API y Next.js y ejecutan Playwright con Chromium.
 
 ## Seguridad y datos
 
@@ -191,7 +183,7 @@ Las pruebas de integración del backend usan `NUVEX_INTEGRATION=1` y servicios l
 - [Contratos HTTP y GraphQL](backend/docs/api.md)
 - [Arquitectura](backend/docs/architecture.md)
 - [Despliegue y recuperación](backend/docs/operations.md)
-- [Convenciones de desarrollo](AGENTS.md) · [Sistema de diseño](frontend/DESIGN.md) · [Roadmap](ROADMAP.md)
+- [Convenciones de desarrollo](AGENTS.md) · [Sistema de diseño](frontend/DESIGN.md)
 
 ## Convenciones
 
