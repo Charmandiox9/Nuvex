@@ -67,7 +67,18 @@ export async function maintenance({ database, storage, queue }: WorkerContext) {
     await storage.deletePrefix('guest/' + guest.id + '/');
     await database.guestSession.delete({ where: { id: guest.id } });
   }
-  for (const [name, rows] of [['purge', trashed], ['preview', previews], ['import', imports]] as const) {
+  // Rotate through old originals so one failed object cannot block later pages.
+  const key = 'content-hash-cursor';
+  const cursor = await database.setting.findUnique({ where: { key } });
+  const originals = await database.entry.findMany({
+    where: { kind: 'file', objectKey: { not: null }, contentHash: null, trashedAt: null, id: { gt: cursor?.value ?? '' } },
+    select: { id: true }, orderBy: { id: 'asc' }, take: 8,
+  });
+  for (const [name, rows] of [['purge', trashed], ['preview', previews], ['import', imports], ['fingerprint', originals]] as const) {
     for (const row of rows) await queue.add(name, { id: row.id }, { jobId: name + '-' + row.id });
+  }
+  const value = originals.at(-1)?.id ?? '';
+  if (value !== (cursor?.value ?? '')) {
+    await database.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
   }
 }

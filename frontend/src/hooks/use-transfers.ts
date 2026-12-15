@@ -5,13 +5,13 @@ import { api, ApiError } from '@/lib/api';
 import { message } from '@/lib/format';
 import type { TFunction } from '@/i18n/provider';
 
-type TransferState = 'queued' | 'verifying' | 'uploading' | 'finishing' | 'completed' | 'cancelled' | 'interrupted';
-export type Transfer = { id: string; name: string; sent: number; total: number; state: TransferState; error?: string };
+type TransferState = 'queued' | 'verifying' | 'uploading' | 'finishing' | 'completed' | 'cancelled' | 'interrupted' | 'duplicate' | 'skipped';
+export type Transfer = { id: string; name: string; sent: number; total: number; state: TransferState; duplicateName?: string; error?: string };
 
 type Saved = { id: string; fingerprint: string; parentId: string; sourceName?: string; overwrite?: boolean };
 type Task = {
   id: string; file: File; parentId: string; folders: Map<string, Promise<string>>;
-  state: TransferState; controller?: AbortController; upload?: Saved;
+  state: TransferState; controller?: AbortController; upload?: Saved; mark?: string; keepBoth?: boolean;
 };
 function isSaved(value: unknown): value is Saved {
   return Boolean(value && typeof value === 'object'
@@ -99,7 +99,9 @@ export function useTransfers(refresh: () => void, t: TFunction) {
         destination = await known;
         signal.throwIfAborted();
       }
-      const mark = task.upload?.fingerprint ?? await fingerprint(file, signal);
+      const mark = task.upload?.fingerprint ?? task.mark ?? await fingerprint(file, signal);
+      task.mark = mark;
+      const duplicates = task.keepBoth ? 'keep' : 'ask';
       signal.throwIfAborted();
       const candidate = task.upload ?? readSaved().find((row) => row.parentId === destination && row.fingerprint === mark
         && (!row.sourceName || row.sourceName === file.name) && !claimedUploads.current.has(row.id));
@@ -132,7 +134,7 @@ export function useTransfers(refresh: () => void, t: TFunction) {
       if (!existing && candidate) claimedUploads.current.delete(candidate.id);
       task.upload = existing ? candidate : undefined;
       if (!upload) {
-        const data = { name: file.name, mime: file.type || 'application/octet-stream', size: file.size, parentId: destination, fingerprint: mark };
+        const data = { name: file.name, mime: file.type || 'application/octet-stream', size: file.size, parentId: destination, fingerprint: mark, duplicates };
         try {
           upload = (await api<{ id: string }>('/uploads', 'POST', data, signal)).id;
         } catch (error) {
@@ -157,14 +159,14 @@ export function useTransfers(refresh: () => void, t: TFunction) {
         update(task, { sent: end });
       }
       update(task, { state: 'finishing' });
-      try { await api('/uploads/' + upload + '/complete', 'POST', { overwrite }); }
+      try { await api('/uploads/' + upload + '/complete', 'POST', { overwrite, duplicates }); }
       catch (error) {
         if (!(error instanceof ApiError) || !error.suggestedName || !window.confirm(t('transfers.nameExists'))) throw error;
         if (task.upload) {
           task.upload.overwrite = true;
           save(readSaved().map((row) => row.id === upload ? { ...row, overwrite: true } : row));
         }
-        await api('/uploads/' + upload + '/complete', 'POST', { overwrite: true });
+        await api('/uploads/' + upload + '/complete', 'POST', { overwrite: true, duplicates });
       }
       save(readSaved().filter((row) => row.id !== upload));
       update(task, { sent: file.size, state: 'completed' });
@@ -173,11 +175,14 @@ export function useTransfers(refresh: () => void, t: TFunction) {
       if (signal.aborted) {
         if (task.state === 'cancelled') await cancelUpload(task.upload);
       }
+      else if (error instanceof ApiError && error.code === 'files.duplicate') {
+        update(task, { state: 'duplicate', duplicateName: error.duplicateName });
+      }
       else update(task, { state: 'interrupted', error: error instanceof TypeError ? t('transfers.retryHint') : message(error) });
     } finally {
-      if (task.upload && task.state !== 'interrupted') claimedUploads.current.delete(task.upload.id);
+      if (task.upload && task.state !== 'interrupted' && task.state !== 'duplicate') claimedUploads.current.delete(task.upload.id);
       task.controller = undefined;
-      if (task.state !== 'interrupted') tasks.current.delete(task.id);
+      if (task.state !== 'interrupted' && task.state !== 'duplicate') tasks.current.delete(task.id);
     }
   }
 
@@ -206,11 +211,32 @@ export function useTransfers(refresh: () => void, t: TFunction) {
 
   function retry(id: string) {
     const task = tasks.current.get(id);
-    if (!task || task.state !== 'interrupted') return;
-    update(task, { state: 'queued', error: undefined });
+    if (!task || task.state !== 'interrupted' && task.state !== 'duplicate') return;
+    if (task.state === 'duplicate') task.keepBoth = true;
+    update(task, { state: 'queued', error: undefined, duplicateName: undefined });
     pending.current.push(id);
     drain();
   }
 
-  return { transfers, add, cancel, retry };
+  async function skip(id: string) {
+    const task = tasks.current.get(id);
+    if (!task || task.state !== 'duplicate') return;
+    update(task, { state: 'finishing', error: undefined });
+    if (task.upload) {
+      const uploadId = task.upload.id;
+      try { await api('/uploads/' + uploadId, 'DELETE'); }
+      catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 404) {
+          update(task, { state: 'duplicate', error: message(error) });
+          return;
+        }
+      }
+      claimedUploads.current.delete(uploadId);
+      save(readSaved().filter(row => row.id !== uploadId));
+    }
+    tasks.current.delete(id);
+    update(task, { state: 'skipped' });
+  }
+
+  return { transfers, add, cancel, retry, skip };
 }

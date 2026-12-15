@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query
 import { ApiBody, ApiConsumes, ApiCookieAuth, ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiResponse, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { AuthService } from '../auth/auth.service';
-import { BatchBody, ChangeBody, ConfirmBody, FolderBody, StorageOverview, UploadBody, UploadCreated } from './files.dto';
+import { BatchBody, CompleteBody, ChangeBody, ConfirmBody, FolderBody, StorageOverview, UploadBody, UploadCreated } from './files.dto';
 import { FilesService } from './files.service';
 
 @ApiTags('Archivos')
@@ -106,6 +106,7 @@ export class FileController {
   @Post('uploads')
   @ApiOperation({ summary: 'Reservar una subida por partes.' })
   @ApiCreatedResponse({ type: UploadCreated })
+  @ApiResponse({ status: 409, description: 'Nombre en uso o contenido duplicado (files.duplicate, duplicateName).' })
   async begin(@Req() req: Request, @Body() body: UploadBody) {
     return this.files.uploadStart(await this.owner(req), body);
   }
@@ -123,8 +124,9 @@ export class FileController {
   }
 
   @Post('uploads/:id/complete')
-  async finish(@Req() req: Request, @Param('id') id: string, @Body() body: ChangeBody) {
-    return this.files.uploadComplete(await this.owner(req), id, Boolean(body.overwrite));
+  @ApiResponse({ status: 409, description: 'Subida incompleta, conflicto de nombre o duplicado verificado.' })
+  async finish(@Req() req: Request, @Param('id') id: string, @Body() body: CompleteBody) {
+    return this.files.uploadComplete(await this.owner(req), id, body);
   }
 
   @Delete('uploads/:id') @HttpCode(204)

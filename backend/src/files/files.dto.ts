@@ -6,7 +6,9 @@ export class FolderBody {
   @ApiProperty({ example: 'Fotos' }) @IsString() @Length(1, 200) name!: string;
   @ApiProperty({ required: false }) @IsString() @Length(0, 36) parentId = '';
 }
+const policies = ['allow', 'ask', 'keep'] as const;
 export class UploadBody extends FolderBody {
+  @ApiProperty({ required: false, enum: policies }) @IsIn(policies) duplicates: typeof policies[number] = 'allow';
   @ApiProperty({ example: 'image/jpeg' }) @IsString() @Length(1, 120) mime!: string;
   @ApiProperty({ maximum: maxFileSize }) @IsInt() @Min(0) @Max(maxFileSize) size!: number;
   @ApiProperty() @IsString() @Length(1, 128) fingerprint!: string;
@@ -17,6 +19,10 @@ export class ChangeBody {
   @ApiProperty({ required: false }) @ValidateIf((_object, value) => value !== undefined) @IsString() @Length(0, 36) parentId?: string;
   @ApiProperty({ required: false }) @IsBoolean() overwrite = false;
 }
+export class CompleteBody extends ChangeBody {
+  @ApiProperty({ required: false, enum: policies }) @IsIn(policies) duplicates: typeof policies[number] = 'allow';
+}
+
 const batchActions = ['trash', 'restore', 'move', 'copy', 'purge'] as const;
 export class BatchBody {
   @ApiProperty({ enum: batchActions }) @IsIn(batchActions) action!: typeof batchActions[number];

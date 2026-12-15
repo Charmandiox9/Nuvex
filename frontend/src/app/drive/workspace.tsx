@@ -738,7 +738,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
           <Pagination page={pageIndex} pages={loadedPages} hasNext={Boolean(entries.hasNextPage)}
             busy={entries.isFetchingNextPage} onSelect={(target) => void goToPage(target)} />
         </div>}
-        {view === 'transfers' && <div className="panel-column"><Transfers transfers={transfers.transfers} cancel={transfers.cancel} retry={transfers.retry} /><WorkerMetrics /></div>}
+        {view === 'transfers' && <div className="panel-column"><Transfers transfers={transfers.transfers} cancel={transfers.cancel} retry={transfers.retry} skip={transfers.skip} /><WorkerMetrics /></div>}
         {view === 'imports' && <div className="panel-column"><Imports parentId={parentId} folderName={folderName} /></div>}
         {view === 'links' && <div className="panel-column"><LinkPanel /></div>}
         {view === 'storage' && <StoragePanel openTrash={() => router.push(drivePath('trash'))} />}

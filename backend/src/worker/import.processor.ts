@@ -1,3 +1,5 @@
+import { createReadStream } from 'node:fs';
+import { contentHash } from '../storage/content-hash';
 import { join } from 'node:path';
 import { serialTransaction } from '../../prisma/transaction';
 import { quotaBytes } from '../storage/storage';
@@ -22,6 +24,7 @@ export async function importItem({ database, storage, queue }: WorkerContext, id
       const name = (item.name ?? fallback).replace(/[\x00-\x1F/\\]/g, '_').slice(0, 170).trim() || 'archivo';
       const mime = /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type : 'application/octet-stream';
       const mediaStatus = imageMime.test(mime) || mime.startsWith('video/') ? 'queued' : 'none';
+      const hash = await contentHash(createReadStream(path), length);
       await saveFile(storage, key, path);
       await serialTransaction(database, async (tx) => {
         if (await tx.entry.findUnique({ where: { id } })) return;
@@ -39,7 +42,7 @@ export async function importItem({ database, storage, queue }: WorkerContext, id
         const dest = { ownerId: item.ownerId, parentId: item.parentId, trashedAt: null };
         let final = name;
         for (let index = 2; await tx.entry.findFirst({ where: { ...dest, name: final }, select: { id: true } }); index++) final = name + ' (' + index + ')';
-        await tx.entry.create({ data: { ...dest, id, name: final, kind: 'file', objectKey: key, mime, size: BigInt(length), mediaStatus } });
+        await tx.entry.create({ data: { ...dest, id, name: final, contentHash: hash, kind: 'file', objectKey: key, mime, size: BigInt(length), mediaStatus } });
         await tx.importItem.update({ where: { id }, data: { state: 'completed', entryId: id } });
       });
       if (mediaStatus === 'queued') await queue.add('preview', { id }, { jobId: 'preview-' + id }).catch(() => undefined);

@@ -5,8 +5,8 @@ import { formatBytes } from '@/lib/format';
 import { useI18n } from '@/i18n/provider';
 import type { Transfer } from '@/hooks/use-transfers';
 
-export function Transfers({ transfers, cancel, retry }: {
-  transfers: Transfer[]; cancel: (id: string) => void; retry: (id: string) => void;
+export function Transfers({ transfers, cancel, retry, skip }: {
+  transfers: Transfer[]; skip: (id: string) => Promise<void>; cancel: (id: string) => void; retry: (id: string) => void;
 }) {
   const { t, locale } = useI18n();
   return <section className="panel">
@@ -15,6 +15,13 @@ export function Transfers({ transfers, cancel, retry }: {
     {transfers.map((item) => <article className="transfer" key={item.id}>
       <div><strong>{item.name}</strong><small>{t('transfers.progress', { state: t(`transfers.${item.state}`), sent: formatBytes(item.sent, locale), total: formatBytes(item.total, locale) })}</small></div>
       <progress aria-label={t('transfers.progressAria', { name: item.name })} value={item.total === 0 && item.state === 'completed' ? 1 : item.sent} max={item.total || 1} />
+      {item.state === 'duplicate' && <div className="duplicate-choice">
+        <p>{t('transfers.match', { name: item.duplicateName ?? item.name })}</p>
+        <div className="actions">
+          <button type="button" className="secondary" onClick={() => void skip(item.id)}>{t('transfers.skip')}</button>
+          <button type="button" className="primary" onClick={() => retry(item.id)}>{t('transfers.keep')}</button>
+        </div>
+      </div>}
       {item.error && <span className="error">{item.error}</span>}
       {item.state === 'interrupted' && <button type="button" className="secondary" aria-label={t('transfers.retryAria', { name: item.name })} onClick={() => retry(item.id)}>{t('transfers.retry')}</button>}
       {['queued', 'verifying', 'uploading'].includes(item.state) && <button type="button" className="icon-button" aria-label={t('transfers.cancelAria', { name: item.name })} onClick={() => cancel(item.id)}><X size={16} /></button>}
@@ -27,7 +34,8 @@ export function TransferSummary({ transfers, open }: { transfers: Transfer[]; op
   const queued = transfers.filter(({ state }) => state === 'queued').length;
   const active = transfers.filter(({ state }) => ['verifying', 'uploading', 'finishing'].includes(state)).length;
   const interrupted = transfers.filter(({ state }) => state === 'interrupted').length;
-  const summary = active || queued || interrupted ? t('transfers.summary', { active, queued, interrupted }) : '';
+  const count = transfers.filter(({ state }) => state === 'duplicate').length;
+  const summary = count ? t('transfers.pending', { count }) : active || queued || interrupted ? t('transfers.summary', { active, queued, interrupted }) : '';
   const label = summary || t('drive.section.transfers');
   return <>
     <span className="sr-only" role="status">{transfers.length > 0 && (summary || t('transfers.idle'))}</span>

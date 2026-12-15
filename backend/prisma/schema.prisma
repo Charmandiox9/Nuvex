@@ -50,6 +50,7 @@ model Entry {
   kind String
   mime String @default("application/octet-stream")
   size BigInt @default(0)
+  contentHash String?
   objectKey String? @unique
   previewKey String?
   posterKey String?
@@ -61,6 +62,7 @@ model Entry {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([ownerId, parentId, trashedAt])
+  @@index([ownerId, contentHash])
   @@index([trashedAt])
 }
 

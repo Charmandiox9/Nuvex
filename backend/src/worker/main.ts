@@ -3,6 +3,7 @@ import { Worker, type Job } from 'bullmq';
 import { log } from '../common/logging';
 import { createDatabase } from '../../prisma/client';
 import { openQueue, queueName, redisOptions } from '../queue/queue';
+import { contentHash } from '../storage/content-hash';
 import { Storage } from '../storage/storage';
 import { recordStorageVolume } from '../storage/volume';
 import { alerts } from './alerts.processor';
@@ -20,6 +21,18 @@ async function processJob(job: Job<{ id: string; guestId?: string }>) {
   if (job.name === 'maintenance') return maintenance(context);
   if (job.name === 'alerts') return alerts(context);
   if (job.name === 'purge') return purge(context, id);
+  if (job.name === 'fingerprint') {
+    const file = await database.entry.findFirst({ where: { id, kind: 'file', contentHash: null, trashedAt: null } });
+    if (!file?.objectKey) return;
+    const { Body } = await context.storage.readOriginal(file.objectKey);
+    if (!Body) throw new Error('Original no disponible.');
+    const hash = await contentHash(Body, Number(file.size));
+    await database.entry.updateMany({
+      where: { id, ownerId: file.ownerId, objectKey: file.objectKey, contentHash: null, updatedAt: file.updatedAt, trashedAt: null },
+      data: { contentHash: hash, updatedAt: file.updatedAt },
+    });
+    return;
+  }
   if (job.name === 'import') return importItem(context, id);
   if (job.name === 'watermark' && guestId) return watermark(context, id, guestId);
   if (!['preview', 'transcode'].includes(job.name)) throw new Error('Trabajo desconocido.');

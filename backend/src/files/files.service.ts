@@ -10,11 +10,12 @@ import { serialTransaction } from '../../prisma/transaction';
 import { Database } from '../database/database.service';
 import { AppException } from '../common/errors';
 import { QueueService } from '../queue/queue.service';
+import { contentHash } from '../storage/content-hash';
 import { InvalidOriginalRange } from '../storage/jpeg-xl';
 import { partSize, quotaBytes, Storage } from '../storage/storage';
 import { recentStorageVolume, storageVolumeKey } from '../storage/volume';
 import { cleanName, mediaKind, serializeEntry } from './file-entry';
-import type { BatchBody, ChangeBody, FolderBody, StorageOverview, UploadBody } from './files.dto';
+import type { BatchBody, CompleteBody, ChangeBody, FolderBody, StorageOverview, UploadBody } from './files.dto';
 
 type Db = Database['client'] | Prisma.TransactionClient;
 type Destination = { ownerId: string; parentId: string; name: string };
@@ -90,7 +91,7 @@ export class FilesService {
     }
   }
 
-  async available(db: Db, dest: Destination, except?: string, overwrite = false) {
+  async available(db: Db, dest: Destination, except?: string, overwrite = false, keepBoth = false) {
     const where = { ...dest, trashedAt: null, ...(except ? { id: { not: except } } : {}) };
     const found = await db.entry.findFirst({ where });
     if (!found) return;
@@ -99,12 +100,15 @@ export class FilesService {
       await db.audit.create({ data: { ownerId: dest.ownerId, action: 'file.trashed', target: found.id } });
       return;
     }
-    const base = dest.name.slice(0, 175);
+    const dot = dest.name.lastIndexOf('.');
+    const extension = keepBoth && dot > 0 && dest.name.length - dot <= 16 ? dest.name.slice(dot) : '';
+    const base = (extension ? dest.name.slice(0, dot) : dest.name).slice(0, 170);
     let index = 2;
-    let suggestedName = base + ' (' + index + ')';
+    let suggestedName = base + ' (' + index + ')' + extension;
     while (await db.entry.findFirst({ where: { ...where, name: suggestedName }, select: { id: true } })) {
-      suggestedName = base + ' (' + ++index + ')';
+      suggestedName = base + ' (' + ++index + ')' + extension;
     }
+    if (keepBoth) return suggestedName;
     throw new AppException('files.conflict', 'Ya existe un elemento con ese nombre.', 409, { suggestedName });
   }
 
@@ -264,7 +268,7 @@ export class FilesService {
         await tx.entry.createMany({ data: originals.map((row) => ({
           id: remap.get(row.id), ownerId, name: row.id === id ? dest.name : row.name,
           parentId: row.id === id ? dest.parentId : remap.get(row.parentId),
-          kind: row.kind, mime: row.mime, size: row.size,
+          kind: row.kind, mime: row.mime, size: row.size, contentHash: row.contentHash,
           objectKey: row.objectKey ? 'original/' + remap.get(row.id) : null,
           mediaStatus: mediaKind(row.mime) ? 'queued' : 'none',
         })) });
@@ -364,17 +368,32 @@ export class FilesService {
     }
   }
 
+  private async checkDuplicate(db: Db, ownerId: string, hash: string, size: bigint) {
+    // Only a chain reaching the root is visible. Never expose names from trashed branches.
+    const [match] = await db.$queryRaw<{ name: string }[]>`
+      WITH RECURSIVE paths(id, parent, name) AS (
+        SELECT id, "parentId", name FROM "Entry"
+        WHERE "ownerId" = ${ownerId} AND "contentHash" = ${hash} AND size = ${size}
+          AND "trashedAt" IS NULL AND kind = 'file'
+        UNION
+        SELECT paths.id, folder."parentId", paths.name FROM paths JOIN "Entry" folder ON folder.id = paths.parent
+        WHERE folder."ownerId" = ${ownerId} AND folder.kind = 'folder' AND folder."trashedAt" IS NULL
+      ) SELECT name FROM paths WHERE parent = '' LIMIT 1`;
+    if (match) throw new AppException('files.duplicate', 'Ya existe un archivo con este contenido.', 409, { duplicateName: match.name });
+  }
+
   async uploadStart(ownerId: string, body: UploadBody) {
     const name = cleanName(body.name);
     const mime = /^[\w.+-]+\/[\w.+-]+$/.test(body.mime) ? body.mime.toLowerCase() : 'application/octet-stream';
     const id = randomUUID();
     const objectKey = 'original/' + id;
+    if (body.duplicates === 'ask') await this.checkDuplicate(this.db.client, ownerId, body.fingerprint, BigInt(body.size));
     const multipartId = body.size ? await this.storage.start(objectKey) : null;
     try {
       await serialTransaction(this.db.client, async (tx) => {
         await this.folder(ownerId, body.parentId, tx);
         // Finalization rechecks the target before making the upload visible.
-        if (!body.overwrite) await this.available(tx, { ownerId, parentId: body.parentId, name });
+        if (!body.overwrite && body.duplicates !== 'keep') await this.available(tx, { ownerId, parentId: body.parentId, name });
         await this.reserve(tx, ownerId, BigInt(body.size));
         await tx.upload.create({ data: {
           id, ownerId, parentId: body.parentId, name, mime, expectedSize: BigInt(body.size),
@@ -433,7 +452,7 @@ export class FilesService {
     await this.db.client.upload.updateMany({ where: { id, state: 'open' }, data: { updatedAt: new Date() } });
   }
 
-  async uploadComplete(ownerId: string, id: string, overwrite: boolean) {
+  async uploadComplete(ownerId: string, id: string, body: CompleteBody) {
     const row = await this.upload(ownerId, id);
     if (row.state === 'completed' && row.entryId) return serializeEntry(await this.entry(ownerId, row.entryId));
     if (!['open', 'finished-object'].includes(row.state)) throw new ConflictException('La subida ya no está activa.');
@@ -454,15 +473,20 @@ export class FilesService {
     object ??= await this.storage.head(row.objectKey);
     if (object.ContentLength !== Number(row.expectedSize)) throw new ConflictException('El tamaño almacenado no coincide.');
     await this.db.client.upload.updateMany({ where: { id, state: 'open' }, data: { state: 'finished-object' } });
+    const original = await this.storage.readOriginal(row.objectKey);
+    if (!original.Body) throw new ConflictException('No se pudo verificar el archivo.');
+    const hash = await contentHash(original.Body, Number(row.expectedSize));
     const result = await serialTransaction(this.db.client, async (tx) => {
       const fresh = await tx.upload.findUniqueOrThrow({ where: { id } });
       if (fresh.state === 'completed' && fresh.entryId) return tx.entry.findUniqueOrThrow({ where: { id: fresh.entryId } });
       if (fresh.state !== 'finished-object') throw new ConflictException('La subida ya no está activa.');
       await this.folder(ownerId, fresh.parentId, tx);
       const dest = { ownerId, parentId: fresh.parentId, name: fresh.name };
-      await this.available(tx, dest, undefined, overwrite);
+      if (body.duplicates === 'ask') await this.checkDuplicate(tx, ownerId, hash, fresh.expectedSize);
+      const keep = body.duplicates === 'keep';
+      dest.name = await this.available(tx, dest, undefined, !keep && body.overwrite, keep) ?? dest.name;
       const created = await tx.entry.create({ data: {
-        ...dest, id, mime: fresh.mime, size: fresh.expectedSize,
+        ...dest, id, contentHash: hash, mime: fresh.mime, size: fresh.expectedSize,
         objectKey: fresh.objectKey, kind: 'file', mediaStatus: mediaKind(fresh.mime) ? 'queued' : 'none',
       } });
       await tx.upload.update({ where: { id }, data: { state: 'completed', entryId: created.id } });
