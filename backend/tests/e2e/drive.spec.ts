@@ -55,7 +55,7 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
   await page.getByRole('button', { name: 'Nueva carpeta' }).click();
   await page.getByLabel('Nombre', { exact: true }).fill('Documentos');
   await page.getByRole('dialog').getByRole('button', { name: 'Nueva carpeta' }).click();
-  const folderLink = page.getByRole('link', { name: /Documentos/ });
+  const folderLink = page.getByRole('link', { name: /^Documentos/ });
   const folderPath = await folderLink.getAttribute('href');
   expect(folderPath).toMatch(/^\/drive\/folders\/[\da-f-]{36}$/);
   await folderLink.click();
@@ -63,7 +63,7 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
   await page.getByRole('button', { name: 'Nueva carpeta' }).click();
   await page.getByLabel('Nombre', { exact: true }).fill('Subcarpeta');
   await page.getByRole('dialog').getByRole('button', { name: 'Nueva carpeta' }).click();
-  const nestedRow = page.getByRole('article').filter({ has: page.getByRole('link', { name: /Subcarpeta/ }) });
+  const nestedRow = page.getByRole('article').filter({ has: page.getByRole('link', { name: /^Subcarpeta/ }) });
   await nestedRow.getByRole('button', { name: 'Acciones del elemento' }).click();
   await page.getByRole('menuitem', { name: 'Abrir', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Subcarpeta' })).toBeVisible();
