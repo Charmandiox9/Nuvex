@@ -253,6 +253,10 @@ dialog[open] .dialog-inner { animation: dialog-in 180ms cubic-bezier(.2, .7, .2,
 .transfer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; border-bottom: 1px solid var(--line); padding: 9px 0; }
 .transfer strong, .candidate span { overflow-wrap: anywhere; }
 .transfer small { display: block; }
+.worker-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr)); gap: 16px; margin: 16px 0 0; }
+.worker-metrics > div { display: flex; flex-direction: column; justify-content: space-between; }
+.worker-metrics dt { color: var(--muted); font-size: 13px; }
+.worker-metrics dd { margin: 4px 0 0; font-size: 20px; font-variant-numeric: tabular-nums; }
 .settings-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .theme-toggle { display: inline-flex; flex-wrap: wrap; gap: 8px; }
 .theme-toggle .theme-active { border-color: var(--accent); color: var(--accent); }

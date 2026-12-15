@@ -26,7 +26,7 @@ import { Imports, LinkPanel, Settings } from './panels';
 import { ConfirmationPassword } from './security';
 import { StoragePanel } from './storage';
 import { drivePath, driveRouteFromPathname, type DriveRoute, type DriveView } from './routes';
-import { TransferSummary, Transfers } from '@/components/transfers';
+import { TransferSummary, Transfers, WorkerMetrics } from '@/components/transfers';
 import { useListingOptions } from './use-listing-options';
 import { useTransfers } from '@/hooks/use-transfers';
 import { useI18n } from '@/i18n/provider';
@@ -738,7 +738,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
           <Pagination page={pageIndex} pages={loadedPages} hasNext={Boolean(entries.hasNextPage)}
             busy={entries.isFetchingNextPage} onSelect={(target) => void goToPage(target)} />
         </div>}
-        {view === 'transfers' && <div className="panel-column"><Transfers transfers={transfers.transfers} cancel={transfers.cancel} retry={transfers.retry} /></div>}
+        {view === 'transfers' && <div className="panel-column"><Transfers transfers={transfers.transfers} cancel={transfers.cancel} retry={transfers.retry} /><WorkerMetrics /></div>}
         {view === 'imports' && <div className="panel-column"><Imports parentId={parentId} folderName={folderName} /></div>}
         {view === 'links' && <div className="panel-column"><LinkPanel /></div>}
         {view === 'storage' && <StoragePanel openTrash={() => router.push(drivePath('trash'))} />}

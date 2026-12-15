@@ -1,3 +1,5 @@
+import { useQuery } from '@tanstack/react-query';
+import { api } from '@/lib/api';
 import { ArrowUpFromLine, X } from 'lucide-react';
 import { formatBytes } from '@/lib/format';
 import { useI18n } from '@/i18n/provider';
@@ -33,4 +35,29 @@ export function TransferSummary({ transfers, open }: { transfers: Transfer[]; op
       <ArrowUpFromLine size={16} aria-hidden="true" /> {label}
     </button>}
   </>;
+}
+
+const counters = ['workers', 'waiting', 'active', 'longestActiveSeconds', 'completed', 'failed'] as const;
+type Metrics = Record<typeof counters[number], number>;
+
+export function WorkerMetrics() {
+  const { t, locale } = useI18n();
+  const { data, isError, refetch } = useQuery({
+    queryKey: ['worker-metrics'],
+    queryFn: () => api<Metrics>('/worker/metrics'),
+    refetchInterval: query => query.state.data?.active || query.state.data?.waiting ? 5000 : 30_000,
+  });
+  const format = new Intl.NumberFormat(locale);
+  return <section className="panel">
+    <h2>{t('worker.title')}</h2>
+    {isError ? <div className="actions">
+      <p role="alert" className="error">{t('worker.error')}</p>
+      <button type="button" className="secondary" onClick={() => void refetch()}>{t('panel.retry')}</button>
+    </div> : !data ? <p role="status">{t('worker.loading')}</p> : <>
+      {data.workers === 0 && <p role="status">{t('worker.offline')}</p>}
+      <dl className="worker-metrics">
+        {counters.map(key => <div key={key}><dt>{t(`worker.${key}`)}</dt><dd>{format.format(data[key])}</dd></div>)}
+      </dl>
+    </>}
+  </section>;
 }

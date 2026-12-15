@@ -30,7 +30,7 @@ async function processJob(job: Job<{ id: string; guestId?: string }>) {
 }
 
 async function run() {
-  const worker = new Worker(queueName, processJob, { connection: { ...redisOptions(), maxRetriesPerRequest: null }, concurrency: 1 });
+  const worker = new Worker(queueName, processJob, { connection: { ...redisOptions(), maxRetriesPerRequest: null }, concurrency: 1, metrics: { maxDataPoints: 60 } });
   worker.on('error', (error) => log('error', 'worker connection error', { error: error.message }));
   worker.on('failed', (job, error) => {
     if (!job) return;
