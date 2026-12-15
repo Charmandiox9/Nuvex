@@ -96,6 +96,7 @@ export class FilesService {
     if (!found) return;
     if (overwrite && found.kind === 'file') {
       await db.entry.update({ where: { id: found.id }, data: { trashedAt: new Date() } });
+      await db.audit.create({ data: { ownerId: dest.ownerId, action: 'file.trashed', target: found.id } });
       return;
     }
     const base = dest.name.slice(0, 175);
@@ -226,7 +227,9 @@ export class FilesService {
         ancestor = (await this.entry(ownerId, ancestor, tx)).parentId;
       }
       await this.available(tx, dest, id, body.overwrite && row.kind === 'file');
-      return serializeEntry(await tx.entry.update({ where: { id }, data: { ...dest, trashedAt: null } }));
+      const updated = await tx.entry.update({ where: { id }, data: { ...dest, trashedAt: null } });
+      if (restore) await tx.audit.create({ data: { ownerId, action: 'file.restored', target: id } });
+      return serializeEntry(updated);
     });
   }
 
@@ -277,14 +280,24 @@ export class FilesService {
 
   async trash(ownerId: string, id: string) {
     await this.active(ownerId, id);
-    await this.db.client.entry.update({ where: { id }, data: { trashedAt: new Date() } });
+    await this.db.client.$transaction(async tx => {
+      const changed = await tx.entry.updateMany({ where: { id, ownerId, trashedAt: null }, data: { trashedAt: new Date() } });
+      if (changed.count) await tx.audit.create({ data: { ownerId, action: 'file.trashed', target: id } });
+    });
   }
 
   async remove(ownerId: string, id: string, confirmed: boolean) {
     const row = await this.entry(ownerId, id, this.db.client, true);
     if (!row.trashedAt || !confirmed) throw new AppException('files.confirmPurge', 'Confirma el borrado de un elemento de la papelera.', 400);
-    const claimed = await this.db.client.entry.updateMany({ where: { id, trashedAt: { not: null } }, data: { purging: true } });
-    if (!claimed.count) throw new ConflictException('El elemento ya fue restaurado.');
+    await this.db.client.$transaction(async tx => {
+      const claimed = await tx.entry.updateMany({
+        where: { id, ownerId, trashedAt: { not: null }, purging: false }, data: { purging: true },
+      });
+      if (claimed.count) await tx.audit.create({ data: { ownerId, action: 'file.purge.requested', target: id } });
+      else if (!await tx.entry.findFirst({ where: { id, ownerId, purging: true, trashedAt: { not: null } } })) {
+        throw new ConflictException('El elemento ya fue restaurado.');
+      }
+    });
     await this.queue.enqueue('purge', id);
   }
 

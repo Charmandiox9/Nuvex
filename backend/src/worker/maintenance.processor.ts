@@ -22,7 +22,15 @@ export async function purge({ database, storage }: Pick<WorkerContext, 'database
   for (const row of descendants.reverse()) {
     const keys = new Set([row.objectKey, row.previewKey, row.posterKey, row.videoKey, row.iconKey].filter((key): key is string => Boolean(key)));
     for (const key of keys) await storage.delete(key);
-    await database.entry.deleteMany({ where: { id: row.id } });
+    if (row.id !== root.id) {
+      await database.entry.deleteMany({ where: { id: row.id, ownerId: root.ownerId } });
+      continue;
+    }
+    // Record one completion per tree, including automatic retention and concurrent retries.
+    await database.$transaction(async tx => {
+      const deleted = await tx.entry.deleteMany({ where: { id: root.id, ownerId: root.ownerId, purging: true } });
+      if (deleted.count) await tx.audit.create({ data: { ownerId: root.ownerId, action: 'file.purged', target: root.id } });
+    });
   }
 }
 

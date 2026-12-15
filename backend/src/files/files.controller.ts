@@ -56,8 +56,9 @@ export class FileController {
   }
 
   @Post('entries/:id/purge') @HttpCode(202)
+  @ApiResponse({ status: 403, description: 'Se requiere confirmación reciente.' })
   async purge(@Req() req: Request, @Param('id') id: string, @Body() body: ConfirmBody) {
-    await this.files.remove(await this.owner(req), id, body.confirmed);
+    await this.files.remove((await this.auth.recentSession(req)).ownerId, id, body.confirmed);
   }
 
   @Post('entries/:id/icon')

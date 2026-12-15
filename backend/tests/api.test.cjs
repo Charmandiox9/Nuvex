@@ -154,6 +154,26 @@ suite('REST y PostgreSQL con almacenamiento real', () => {
     await client.get(prefix + read).set('Range', lastRange).expect(206);
   }, 240_000);
 
+  test('registra la papelera, la restauración y la finalización del borrado sin datos privados', async () => {
+    const folder = await write(client, 'post', '/folders').send({ name: 'Auditoria sintetica' }).expect(201);
+    const target = folder.body.id;
+    const path = '/entries/' + target;
+    await write(client, 'delete', path).expect(204);
+    await write(client, 'post', path + '/restore').send({}).expect(201);
+    await write(client, 'delete', path).expect(204);
+    await write(client, 'post', path + '/purge').send({ confirmed: true }).expect(202);
+    for (let attempt = 0; attempt < 80; attempt++) {
+      if (!await database.entry.findUnique({ where: { id: target } })) break;
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+    expect(await database.entry.findUnique({ where: { id: target } })).toBeNull();
+    const events = await database.audit.findMany({ where: { ownerId: owner.id, target } });
+    expect(events.map(event => event.action).sort()).toEqual([
+      'file.purge.requested', 'file.purged', 'file.restored', 'file.trashed', 'file.trashed',
+    ]);
+    expect(JSON.stringify(events)).not.toContain('Auditoria sintetica');
+  }, 20000);
+
   test('genera derivados, transmite video por rangos y prepara marcas de sesión', async () => {
     const pixels = await sharp({ create: { width: 100, height: 80, channels: 3, background: '#9080af' } }).png().toBuffer();
     const image = await put('muestra.png', 'image/png', pixels);
