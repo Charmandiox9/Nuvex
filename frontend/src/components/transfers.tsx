@@ -1,18 +1,53 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { ArrowUpFromLine, X } from 'lucide-react';
+import { ArrowUpFromLine, RotateCcw, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Pagination, pageCount, pageSlice } from '@/components/pagination';
 import { formatBytes } from '@/lib/format';
 import { useI18n } from '@/i18n/provider';
 import type { Transfer } from '@/hooks/use-transfers';
+import { selectTransfers, matchesTransferFilter, type TransferFilter } from './transfer-list';
+import './transfer-list.css';
 
 export function Transfers({ transfers, cancel, retry, skip }: {
   transfers: Transfer[]; skip: (id: string) => Promise<void>; cancel: (id: string) => void; retry: (id: string) => void;
 }) {
   const { t, locale } = useI18n();
+  const [filter, setFilter] = useState<TransferFilter>('all');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(8);
+  const filtered = useMemo(() => selectTransfers(transfers, filter, search), [transfers, filter, search]);
+  const pages = pageCount(filtered.length, pageSize);
+  const visible = pageSlice(filtered, Math.min(page, pages), pageSize);
+  useEffect(() => setPage(1), [filter, search, pageSize]);
+  useEffect(() => { if (page > pages) setPage(pages); }, [page, pages]);
+  const interrupted = filtered.filter(item => item.state === 'interrupted');
   return <section className="panel">
     <h2><ArrowUpFromLine size={20} /> {t('transfers.title')}</h2>
+    {transfers.length > 0 && <div className="transfer-list-tools">
+      <label className="transfer-search">
+        <Search size={17} aria-hidden="true" />
+        <span className="sr-only">{t('transferList.search')}</span>
+        <input type="search" value={search} onChange={event => setSearch(event.target.value)}
+          placeholder={t('transferList.searchPlaceholder')} />
+      </label>
+      <label className="transfer-filter">
+        <span>{t('transferList.filter')}</span>
+        <select value={filter} onChange={event => setFilter(event.target.value as TransferFilter)}>
+          {(['all', 'active', 'queued', 'duplicate', 'interrupted', 'completed', 'stopped'] as const).map(key =>
+            <option key={key} value={key}>{t(`transferList.${key}`, { count: transfers.filter(item => matchesTransferFilter(item, key)).length })}</option>)}
+        </select>
+      </label>
+      {interrupted.length > 1 && <button type="button" className="secondary transfer-retry-all"
+        onClick={() => interrupted.forEach(item => retry(item.id))}>
+        <RotateCcw size={16} aria-hidden="true" /> {t('transferList.retryAll', { count: interrupted.length })}
+      </button>}
+      <p className="transfer-list-count" role="status">{t('transferList.results', { shown: visible.length, total: filtered.length })}</p>
+    </div>}
     {transfers.length === 0 && <p>{t('transfers.empty')}</p>}
-    {transfers.map((item) => <article className="transfer" key={item.id}>
+    {transfers.length > 0 && filtered.length === 0 && <p className="transfer-list-empty">{t(search ? 'transferList.noSearchResults' : 'transferList.noFilterResults')}</p>}
+    {visible.map((item) => <article className="transfer" key={item.id}>
       <div><strong>{item.name}</strong><small>{t('transfers.progress', { state: t(`transfers.${item.state}`), sent: formatBytes(item.sent, locale), total: formatBytes(item.total, locale) })}</small></div>
       <progress aria-label={t('transfers.progressAria', { name: item.name })} value={item.total === 0 && item.state === 'completed' ? 1 : item.sent} max={item.total || 1} />
       {item.state === 'duplicate' && <div className="duplicate-choice">
@@ -26,6 +61,14 @@ export function Transfers({ transfers, cancel, retry, skip }: {
       {item.state === 'interrupted' && <button type="button" className="secondary" aria-label={t('transfers.retryAria', { name: item.name })} onClick={() => retry(item.id)}>{t('transfers.retry')}</button>}
       {['queued', 'verifying', 'uploading'].includes(item.state) && <button type="button" className="icon-button" aria-label={t('transfers.cancelAria', { name: item.name })} onClick={() => cancel(item.id)}><X size={16} /></button>}
     </article>)}
+    {filtered.length > 0 && <div className="transfer-list-footer">
+      <label className="transfer-page-size"><span>{t('transferList.pageSize')}</span>
+        <select aria-label={t('transferList.pageSize')} value={pageSize} onChange={event => setPageSize(Number(event.target.value))}>
+          {[8, 16, 32].map(size => <option key={size} value={size}>{size}</option>)}
+        </select>
+      </label>
+      <Pagination page={page} pages={pages} onSelect={setPage} />
+    </div>}
   </section>;
 }
 

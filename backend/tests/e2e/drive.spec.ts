@@ -125,7 +125,16 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
   await expect(page.getByRole('heading', { name: 'Transferencias', exact: true })).toBeVisible();
   releaseParts();
   await page.getByRole('button', { name: 'Reintentar reintento.txt' }).click();
-  await expect(page.getByText(/Completada/)).toHaveCount(4);
+  await expect(page.locator('.transfer').getByText(/Completada/)).toHaveCount(4);
+  const transferSearch = page.getByRole('searchbox', { name: 'Buscar transferencias' });
+  await transferSearch.fill('REINTENTO');
+  await expect(page.locator('.transfer')).toHaveCount(1);
+  await page.locator('.transfer-filter select').selectOption('interrupted');
+  await expect(page.locator('.transfer')).toHaveCount(0);
+  await page.locator('.transfer-filter select').selectOption('completed');
+  await transferSearch.clear();
+  await expect(page.locator('.transfer')).toHaveCount(4);
+  await page.screenshot({ path: info.outputPath('transferencias.png'), fullPage: true });
   expect(attempts).toHaveLength(2);
   expect(attempts[1]).toBe(attempts[0]);
   expect(firstParts).toEqual([attempts[0].replace(/2$/, '1')]);
@@ -141,7 +150,7 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
     if (action === 'Omitir') await page.screenshot({ path: info.outputPath('duplicado.png'), fullPage: true });
     await page.getByRole('button', { name: action, exact: true }).click();
     if (action === 'Omitir') await expect(page.getByText(/La subida se omitió/)).toBeVisible();
-    else await expect(page.getByText(/Completada/)).toHaveCount(5);
+    else await expect(page.locator('.transfer').getByText(/Completada/)).toHaveCount(5);
   }
   await navigation.getByRole('link', { name: 'Mis archivos', exact: true }).click();
   await expect(page.getByRole('checkbox', { name: 'Seleccionar apuntes.txt', exact: true })).toBeVisible();
@@ -319,6 +328,26 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
     await page.getByRole('button', { name: 'Limpiar filtros' }).click();
     if (mobile) await page.getByRole('button', { name: 'Ver resultados' }).click();
     await expect(page).toHaveURL(/\/drive\?q=Serie&sort=recent$/);
+    const prompts: unknown[] = [];
+    await page.route('**/api/v1/imports/deepseek', route => route.fulfill({ json: { configured: true } }));
+    await page.route('**/api/v1/imports/deepseek/filters', route => {
+      prompts.push(route.request().postDataJSON());
+      return route.fulfill({ json: { q: 'proyectos', type: 'folder', date: 'week', size: '', sort: 'name' } });
+    });
+    await page.getByRole('button', { name: 'Buscar con DeepSeek' }).click();
+    const prompt = 'Carpetas con proyectos de la última semana';
+    await page.getByLabel('¿Qué quieres encontrar?').fill(prompt);
+    expect(prompts).toHaveLength(0);
+    await page.getByRole('button', { name: 'Enviar a DeepSeek' }).click();
+    await expect(page.getByText('Filtros sugeridos')).toBeVisible();
+    expect(prompts).toEqual([{ prompt, confirmed: true }]);
+    await expect(page).toHaveURL(/q=Serie/);
+    await page.screenshot({ path: info.outputPath('busqueda.png') });
+    await page.getByRole('button', { name: 'Aplicar filtros' }).click();
+    await expect(page).toHaveURL(/q=proyectos/);
+    await expect(page.locator('.entries article')).toHaveCount(1);
+    await expect(page.locator('.entries article')).toContainText('Archivo de proyectos');
+    await expect(page.getByRole('searchbox', { name: 'Buscar archivos por nombre' })).toHaveValue('proyectos');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 });
