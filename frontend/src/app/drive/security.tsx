@@ -3,13 +3,73 @@
 import { useState, type FormEvent } from 'react';
 import { KeyRound, RefreshCw, ShieldCheck, ShieldOff } from 'lucide-react';
 import { sileo } from 'sileo';
-import { api } from '@/lib/api';
+import { useQueryClient } from '@tanstack/react-query';
+import { api, ApiError } from '@/lib/api';
 import { message } from '@/lib/format';
 import { useI18n } from '@/i18n/provider';
 
 type EnrollResult = { qr: string; setupKey: string };
 
+export function ConfirmationPassword() {
+  const { t } = useI18n();
+  return <label className="stack">{t('security.currentPassword')}
+    <input type="password" name="currentPassword" autoComplete="current-password" required maxLength={256} />
+  </label>;
+}
+
+export function BulkRevoke({ scope }: { scope: 'links' | 'sessions' }) {
+  const { t } = useI18n();
+  const cache = useQueryClient();
+  const [confirm, setConfirm] = useState(false);
+  const [needsPassword, setNeedsPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const links = scope === 'links';
+  const label = t(links ? 'security.revokeLinks' : 'security.revokeOthers');
+
+  function reset() {
+    setConfirm(false);
+    setNeedsPassword(false);
+    setError('');
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    const form = event.currentTarget;
+    try {
+      if (needsPassword) {
+        const currentPassword = new FormData(form).get('currentPassword');
+        form.reset();
+        await api('/auth/reauth', 'POST', { currentPassword });
+        setNeedsPassword(false);
+      }
+      const result = await api<{ revoked: number }>(links ? '/shares/revoke-all' : '/auth/sessions/revoke-all', 'POST');
+      await Promise.all([scope, 'audit'].map(key => cache.invalidateQueries({ queryKey: [key] })));
+      sileo.success({ title: t(links ? 'security.linksRevoked' : 'security.revokedMany', { count: result.revoked }) });
+      reset();
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.code === 'auth.confirmRequired') setNeedsPassword(true);
+      setError(message(cause));
+    } finally { setBusy(false); }
+  }
+
+  if (!confirm) return <button type="button" className="secondary" onClick={() => setConfirm(true)}>{label}</button>;
+  return <form className="stack" onSubmit={submit}>
+    <p>{t(links ? 'security.confirmLinks' : 'security.confirmSessions')}</p>
+    {needsPassword && <ConfirmationPassword />}
+    {error && <p className="error" role="alert">{error}</p>}
+    <div className="actions">
+      <button type="button" className="secondary" disabled={busy} onClick={reset}>{t('panel.cancel')}</button>
+      <button className="danger" disabled={busy}>{busy ? t('drive.processing') : t('security.confirmAction')}</button>
+    </div>
+  </form>;
+}
+
 export function PasswordPanel() {
+  const cache = useQueryClient();
   const { t } = useI18n();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -25,6 +85,8 @@ export function PasswordPanel() {
     try {
       await api('/auth/password', 'POST', { currentPassword: current, newPassword: next });
       setCurrent(''); setNext(''); setRepeat('');
+      void cache.invalidateQueries({ queryKey: ['sessions'] });
+      void cache.invalidateQueries({ queryKey: ['audit'] });
       sileo.success({ title: t('security.passwordUpdated') });
     } catch (error) { setError(message(error)); }
     finally { setBusy(false); }
@@ -46,6 +108,7 @@ export function PasswordPanel() {
 }
 
 export function TwoFactorPanel() {
+  const cache = useQueryClient();
   const { t } = useI18n();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -60,13 +123,19 @@ export function TwoFactorPanel() {
     setBusy(true);
     try { await task(); }
     catch (error) { setError(message(error)); }
-    finally { setBusy(false); }
+    finally {
+      setSecret('');
+      setDisableCode('');
+      setEnrollCode('');
+      setBusy(false);
+    }
   }
 
   async function regenerate() {
     await run(async () => {
       const result = await api<{ recoveryCodes: string[] }>('/auth/recovery/regenerate', 'POST', { currentPassword: secret });
       setCodes(result.recoveryCodes);
+      void cache.invalidateQueries({ queryKey: ['audit'] });
       sileo.success({ title: t('security.codesRegenerated') });
     });
   }
@@ -75,7 +144,6 @@ export function TwoFactorPanel() {
     await run(async () => {
       const result = await api<EnrollResult>('/auth/totp/enroll', 'POST', { currentPassword: secret });
       setEnroll(result);
-      setEnrollCode('');
     });
   }
 
@@ -85,7 +153,7 @@ export function TwoFactorPanel() {
       const result = await api<{ recoveryCodes: string[] }>('/auth/totp/confirm', 'POST', { code: enrollCode });
       setCodes(result.recoveryCodes);
       setEnroll(undefined);
-      setEnrollCode('');
+      void cache.invalidateQueries({ queryKey: ['audit'] });
       sileo.success({ title: t('security.enrolled') });
     });
   }
@@ -94,7 +162,7 @@ export function TwoFactorPanel() {
     event.preventDefault();
     await run(async () => {
       await api('/auth/2fa/disable', 'POST', { currentPassword: secret, code: disableCode });
-      setDisableCode('');
+      void cache.invalidateQueries({ queryKey: ['audit'] });
       sileo.success({ title: t('security.disabled') });
     });
   }

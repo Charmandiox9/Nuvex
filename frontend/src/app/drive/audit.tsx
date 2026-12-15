@@ -21,6 +21,16 @@ const actions: Record<string, string> = {
   'auth.totp.enrolled': 'audit.action.totpEnrolled',
   'auth.totp.disabled': 'audit.action.totpDisabled',
   'auth.sessions.revoked': 'audit.action.sessionsRevoked',
+  'auth.confirmed': 'audit.action.confirmed',
+  'auth.session.revoked': 'audit.action.sessionRevoked',
+  'share.created.preview': 'audit.action.linkPreview',
+  'share.created.download': 'audit.action.linkDownload',
+  'share.revoked': 'audit.action.linkRevoked',
+  'share.revoked.all': 'audit.action.linksRevoked',
+  'file.trashed': 'audit.action.trashed',
+  'file.restored': 'audit.action.restored',
+  'file.purged': 'audit.action.purged',
+  'file.purge.requested': 'audit.action.purge',
   'share.redeemed': 'audit.action.redeemed',
 };
 
@@ -28,7 +38,7 @@ export function Audit() {
   const { t, locale } = useI18n();
   const [page, setPage] = useState(1);
   const query = useInfiniteQuery({
-    queryKey: ['audit'],
+    queryKey: ['audit'], staleTime: 0,
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => api<AuditPage>('/audit?limit=' + PAGE_SIZE
       + (pageParam ? '&cursor=' + encodeURIComponent(pageParam) : '')),

@@ -23,6 +23,7 @@ import { MediaViewer } from '@/components/media-viewer';
 import { Pagination } from '@/components/pagination';
 import { RowMenu } from '@/components/row-menu';
 import { Imports, LinkPanel, Settings } from './panels';
+import { ConfirmationPassword } from './security';
 import { StoragePanel } from './storage';
 import { drivePath, driveRouteFromPathname, type DriveRoute, type DriveView } from './routes';
 import { TransferSummary, Transfers } from '@/components/transfers';
@@ -100,6 +101,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   const [share, setShare] = useState<{ id: string; code: string; path: string; qr?: string }>();
   const [sending, setSending] = useState(false);
   const [iconTarget, setIconTarget] = useState<string>();
+  const [needsPassword, setNeedsPassword] = useState(false);
   const [operationError, setOperationError] = useState('');
   const [suggested, setSuggested] = useState('');
   const [busy, setBusy] = useState(false);
@@ -131,12 +133,17 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   }, [typeFilter, dateFilter, sizeFilter]);
   const showListing = view === 'files' || view === 'gallery' || view === 'trash';
   const href = drivePath(view, folderId);
-  const me = useQuery({ queryKey: ['me'], queryFn: () => api('/auth/me') });
+  const me = useQuery({
+    queryKey: ['me'], queryFn: () => api('/auth/me'), staleTime: 0,
+    refetchInterval: 60_000, refetchOnWindowFocus: 'always',
+  });
+  const expired = me.error instanceof ApiError && me.error.status === 401;
   useEffect(() => {
-    if (me.error instanceof ApiError && me.error.status === 401) {
-      router.replace(href === '/drive' ? '/' : '/?' + new URLSearchParams({ next: href }));
+    if (expired) {
+      cache.clear();
+      window.location.replace(href === '/drive' ? '/' : '/?' + new URLSearchParams({ next: href }));
     }
-  }, [me.error, href, router]);
+  }, [expired, href, cache]);
   const folderPath = useQuery({
     queryKey: ['folder-path', folderId],
     queryFn: () => gql<{ folderPath: Entry[] }>(folderPathQuery, { id: folderId }).then(data => data.folderPath),
@@ -217,6 +224,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   }, [op, preview]);
 
   const refresh = () => {
+    void cache.invalidateQueries({ queryKey: ['audit'] });
     void cache.invalidateQueries({ queryKey: ['entries'] });
     void cache.invalidateQueries({ queryKey: ['quota'] });
     void cache.invalidateQueries({ queryKey: ['storage-overview'] });
@@ -240,6 +248,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     setRestoreOriginal(true);
     setSuggested('');
     setOperationError('');
+    setNeedsPassword(false);
     setOp({ name, rows });
   }
   async function goToPage(target: number) {
@@ -325,6 +334,11 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     setOperationError('');
     setSuggested('');
     try {
+      if (op.name === 'purge' && needsPassword) {
+        event.currentTarget.reset();
+        await api('/auth/reauth', 'POST', { currentPassword: input.get('currentPassword') });
+        setNeedsPassword(false);
+      }
       if (op.name === 'folder') {
         const created = await api<Entry>('/folders', 'POST', { name, parentId });
         const icon = input.get('icon');
@@ -356,6 +370,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
       clearDialog(); setSelected([]);
       sileo.success({ title: op.name === 'purge' ? t('drive.queuedDelete') : t('drive.changesSaved') });
     } catch (error) {
+      if (error instanceof ApiError && error.code === 'auth.confirmRequired') setNeedsPassword(true);
       setOperationError(message(error));
       if (error instanceof ApiError) setSuggested(error.suggestedName ?? '');
     } finally { setBusy(false); refresh(); }
@@ -484,7 +499,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     });
   }
 
-  if (!me.data) return <main className="session-check"><Brand /><p role={me.error ? 'alert' : 'status'}>{me.error ? message(me.error) : t('drive.opening')}</p></main>;
+  if (expired || !me.data) return <main className="session-check"><Brand /><p role={me.error ? 'alert' : 'status'}>{me.error ? message(me.error) : t('drive.opening')}</p></main>;
 
   const filterControls = <>
     <select aria-label={t('drive.filterTypeAria')} value={typeFilter} onChange={(event) => { updateOptions({ type: event.target.value }); }}>
@@ -741,6 +756,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
               <label htmlFor="share-max-downloads">{t('drive.shareMaxDownloads')}</label>
               <input name="maxDownloads" id="share-max-downloads" type="number" min="1" max="10000" placeholder={t('drive.shareMaxDownloadsPlaceholder')} />
             </>}
+            {op.name === 'purge' && needsPassword && <ConfirmationPassword />}
             {op.name === 'purge' && <p>{t(op.rows.length === 1 ? 'drive.purgeConfirmOne' : 'drive.purgeConfirmOther', { count: op.rows.length })}</p>}
             {!!suggested && ['move', 'rename', 'restore'].includes(op.name) && <label><input type="checkbox" name="overwrite" /> {t('drive.overwrite')}</label>}
             {operationError && <p className="error" role="alert">{operationError}</p>}

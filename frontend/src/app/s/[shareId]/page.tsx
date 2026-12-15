@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useParams } from 'next/navigation';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, Download, File, Folder, LockKeyhole } from 'lucide-react';
 import { Brand } from '@/components/brand';
 import { Pagination } from '@/components/pagination';
@@ -17,6 +17,7 @@ const PAGE_SIZE = 24;
 export default function SharePageView() {
   const { shareId } = useParams<{ shareId: string }>();
   const { t, locale } = useI18n();
+  const cache = useQueryClient();
   const scope = '/guest/' + encodeURIComponent(shareId);
   const [path, setPath] = useState<Entry[]>([]);
   const [page, setPage] = useState(1);
@@ -25,6 +26,7 @@ export default function SharePageView() {
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const query = useInfiniteQuery({
+    gcTime: 0, staleTime: 0,
     queryKey: ['guest', shareId, path.at(-1)?.id], initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams();
@@ -41,6 +43,15 @@ export default function SharePageView() {
     },
   });
   const data = query.data?.pages[0];
+  useEffect(() => {
+    if (!data || !(query.error instanceof ApiError) || query.error.status !== 403) return;
+    setPath([]);
+    setPage(1);
+    setPreview(undefined);
+    setReady(false);
+    setError(message(query.error));
+    void cache.resetQueries({ queryKey: ['guest', shareId] });
+  }, [cache, data, query.error, shareId]);
   const loaded = query.data?.pages ?? [];
   const pages = Math.max(loaded.length, 1);
   const current = Math.min(page, pages);

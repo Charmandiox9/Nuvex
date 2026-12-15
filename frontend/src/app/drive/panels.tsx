@@ -11,12 +11,12 @@ import { ThemeToggle } from '@/components/theme-toggle';
 import { LanguageToggle } from '@/components/language-toggle';
 import { Pagination, pageCount, pageSlice } from '@/components/pagination';
 import type { Locale } from '@/i18n/catalogs';
-import { PasswordPanel, TwoFactorPanel } from './security';
+import { BulkRevoke, PasswordPanel, TwoFactorPanel } from './security';
 import { Audit } from './audit';
 
 const linkStates = ['active', 'expired', 'exhausted', 'revoked'] as const;
 type Link = { status: typeof linkStates[number]; allowDownload: boolean; id: string; entryId: string; expiresAt: string; revokedAt?: string; remaining: number; maxUses: number; entryName?: string; lastRedeemedAt?: string };
-type Session = { id: string; current: boolean; createdAt: string; expiresAt: string };
+type Session = { id: string; device: string | null; browser: string | null; lastSeenAt: string | null; current: boolean; createdAt: string; expiresAt: string };
 type ImportItem = { id: string; name?: string; url: string; state: string; error?: string };
 const date = (iso: string, locale: Locale) => new Date(iso).toLocaleString(locale);
 const LINK_PAGE = 6;
@@ -66,12 +66,14 @@ export function LinkPanel() {
       await api('/shares/' + id, 'DELETE');
       resetConfirmation();
       await cache.invalidateQueries({ queryKey: ['links'] });
+      void cache.invalidateQueries({ queryKey: ['audit'] });
       sileo.success({ title: t('panel.linkRevoked') });
     } catch (cause) { setError(message(cause)); }
     finally { setBusy(false); }
   }
   return <section className="panel">
     <h2><Link2 size={20} /> {t('panel.linksTitle')}</h2>
+    <BulkRevoke scope="links" />
     <label htmlFor="link-status">{t('panel.linkStatus')}</label>
     <select id="link-status" value={status} disabled={busy} onChange={event => {
       resetConfirmation(); setStatus(event.target.value); setPage(1);
@@ -103,6 +105,7 @@ export function LinkPanel() {
 }
 
 export function Settings() {
+  const cache = useQueryClient();
   const { t, locale } = useI18n();
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => api<Session[]>('/auth/sessions') });
   const deepseek = useQuery({ queryKey: ['deepseek'], queryFn: () => api<{ configured: boolean }>('/imports/deepseek') });
@@ -119,14 +122,7 @@ export function Settings() {
       await api(path, method, payload);
       setKey('');
       sileo.success({ title: t('panel.done') });
-      await Promise.all([sessions.refetch(), deepseek.refetch()]);
-    } catch (error) { setError(message(error)); }
-  }
-  async function revokeOthers() {
-    try {
-      const result = await api<{ revoked: number }>('/auth/sessions/revoke-all', 'POST');
-      sileo.success({ title: t('security.revokedMany', { count: result.revoked }) });
-      await sessions.refetch();
+      await Promise.all([sessions.refetch(), deepseek.refetch(), cache.invalidateQueries({ queryKey: ['audit'] })]);
     } catch (error) { setError(message(error)); }
   }
   return <>
@@ -146,11 +142,16 @@ export function Settings() {
         <h2><Monitor size={20} /> {t('panel.sessions')}</h2>
         {sessions.error && <p className="error">{message(sessions.error)}</p>}
         {visibleSessions.map((session) => <article className="transfer" key={session.id}>
-          <div><strong>{session.current ? t('panel.thisSession') : t('panel.otherSession')}</strong><small>{date(session.createdAt, locale)} · {t('panel.expiresAt', { date: date(session.expiresAt, locale) })}</small></div>
+          <div>
+            <strong>{session.current ? t('panel.thisSession') : t('panel.otherSession')}</strong>
+            <small>{[session.device, session.browser].filter(Boolean).join(' · ') || t('security.unknownDevice')}</small>
+            <small>{t('security.activity', { date: date(session.lastSeenAt ?? session.createdAt, locale) })}</small>
+            <small>{t('security.started', { date: date(session.createdAt, locale) })} · {t('panel.expiresAt', { date: date(session.expiresAt, locale) })}</small>
+          </div>
           {!session.current && <button className="secondary" onClick={() => action('/auth/sessions/' + session.id, 'DELETE')}>{t('panel.closeSession')}</button>}
         </article>)}
         <Pagination page={currentSession} pages={sessionPages} onSelect={setSessionPage} />
-        <button className="secondary" onClick={() => void revokeOthers()}>{t('security.revokeOthers')}</button>
+        <BulkRevoke scope="sessions" />
       </section>
       <Audit />
       <section className="panel settings-wide">

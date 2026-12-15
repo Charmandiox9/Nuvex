@@ -28,6 +28,8 @@
   --content-max: 1120px;
   --font: "Aptos", "Segoe UI", system-ui, sans-serif;
 }
+
+.settings-grid .panel button, .panel .danger { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 /* El selector de tema fija color-scheme; sin data-theme, light-dark() sigue al sistema. */
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
