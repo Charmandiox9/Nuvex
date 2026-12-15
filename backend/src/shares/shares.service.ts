@@ -34,11 +34,15 @@ export class SharesService {
   async create(ownerId: string, input: ShareBody) {
     await this.files.active(ownerId, input.entryId);
     const code = token(12).toUpperCase();
-    const share = await this.db.client.share.create({ data: {
-      ownerId, entryId: input.entryId, codeHash: secretHash('share', code), remaining: input.uses, maxUses: input.uses,
-      expiresAt: new Date(Date.now() + input.hours * 3_600_000), allowDownload: input.allowDownload,
-      maxDownloads: input.maxDownloads ?? null,
-    } });
+    const share = await this.db.client.$transaction(async tx => {
+      const share = await tx.share.create({ data: {
+        ownerId, entryId: input.entryId, codeHash: secretHash('share', code), remaining: input.uses, maxUses: input.uses,
+        expiresAt: new Date(Date.now() + input.hours * 3_600_000), allowDownload: input.allowDownload,
+        maxDownloads: input.maxDownloads ?? null,
+      } });
+      await tx.audit.create({ data: { ownerId, action: share.allowDownload ? 'share.created.download' : 'share.created.preview', target: share.id } });
+      return share;
+    });
     const origin = process.env.PUBLIC_ORIGIN ?? 'http://localhost:3000';
     return {
       ...safeShare(share), code, path: '/s/' + share.id,
@@ -145,7 +149,21 @@ export class SharesService {
   }
 
   async revoke(ownerId: string, id: string) {
-    await this.db.client.share.updateMany({ where: { id, ownerId, revokedAt: null }, data: { revokedAt: new Date() } });
+    await this.db.client.$transaction(async tx => {
+      const result = await tx.share.updateMany({ where: { id, ownerId, revokedAt: null }, data: { revokedAt: new Date() } });
+      if (result.count) await tx.audit.create({ data: { ownerId, action: 'share.revoked', target: id } });
+    });
+  }
+
+  async revokeAll(ownerId: string) {
+    return this.db.client.$transaction(async tx => {
+      const now = new Date();
+      const result = await tx.share.updateMany({
+        where: { ownerId, revokedAt: null, expiresAt: { gt: now } }, data: { revokedAt: now },
+      });
+      if (result.count) await tx.audit.create({ data: { ownerId, action: 'share.revoked.all', target: String(result.count) } });
+      return { revoked: result.count };
+    });
   }
 
   async view(id: string, req: Request, entryId?: string, cursor?: string, limit?: number) {

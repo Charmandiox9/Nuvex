@@ -109,4 +109,29 @@ suite('Enlaces compartidos: QR y envio', () => {
     const blocked = await guest.get(prefix + guestPath + '/content/' + entry.body.id + '?mode=download').expect(403);
     expect(blocked.body.code).toBe('share.downloadsExhausted');
   });
+
+  test('revoca también las sesiones con el último canje y conserva otros propietarios', async () => {
+    const ownerId = owner.id;
+    const entry = await database.entry.create({ data: { ownerId, name: 'Prueba', kind: 'folder' } });
+    const link = (await write(client, 'post', '/shares').send({ entryId: entry.id, uses: 1 }).expect(201)).body;
+    const guest = request.agent(server);
+    const path = '/guest/' + link.id;
+    await write(guest, 'post', path + '/redeem').send({ code: link.code }).expect(200);
+    await guest.get(prefix + path).expect(200);
+    const other = await database.share.create({ data: {
+      ownerId: randomUUID(), entryId: randomUUID(), maxUses: 1, remaining: 1,
+      expiresAt: new Date(Date.now() + 60000), codeHash: randomUUID(),
+    } });
+    try {
+      await write(guest, 'post', '/shares/revoke-all').send({}).expect(401);
+      const results = await Promise.all([1, 2].map(() => write(client, 'post', '/shares/revoke-all').send({}).expect(200)));
+      expect(results.filter(res => res.body.revoked > 0)).toHaveLength(1);
+      expect((await database.share.findUniqueOrThrow({ where: { id: other.id } })).revokedAt).toBeNull();
+      await guest.get(prefix + path).expect(403);
+      const events = await database.audit.findMany({ where: { ownerId } });
+      expect(events.filter(row => row.action === 'share.revoked.all')).toHaveLength(1);
+      expect(events.some(row => row.target === link.id && row.action === 'share.created.preview')).toBe(true);
+      expect(JSON.stringify(events)).not.toContain(link.code);
+    } finally { await database.share.delete({ where: { id: other.id } }); }
+  });
 });

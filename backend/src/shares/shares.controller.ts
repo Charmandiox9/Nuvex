@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Req, Res } from '@nestjs/common';
-import { ApiBadRequestResponse, ApiOkResponse, ApiUnauthorizedResponse, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBadRequestResponse, ApiForbiddenResponse, ApiOkResponse, ApiUnauthorizedResponse, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { AuthService } from '../auth/auth.service';
 import { RedeemBody, SendBody, ShareBody, SharePageQuery } from './shares.dto';
@@ -41,6 +41,16 @@ export class ShareController {
   @Post(':id/send') @HttpCode(204)
   async send(@Req() req: Request, @Param('id') id: string, @Body() body: SendBody) {
     await this.shares.send((await this.auth.session(req)).ownerId, id, body.to, body.code);
+  }
+
+  @Post('revoke-all') @HttpCode(200)
+  @ApiOkResponse({ description: 'Revoca enlaces vigentes, incluidos los que no admiten más canjes.', schema: {
+    type: 'object', properties: { revoked: { type: 'integer' } },
+  } })
+  @ApiForbiddenResponse({ description: 'Se requiere confirmación reciente.' })
+  @ApiUnauthorizedResponse({ description: 'Se requiere una sesión verificada.' })
+  async revokeAll(@Req() req: Request) {
+    return this.shares.revokeAll((await this.auth.recentSession(req)).ownerId);
   }
 
   @Delete(':id') @HttpCode(204)
