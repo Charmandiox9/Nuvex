@@ -129,7 +129,23 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
   expect(attempts).toHaveLength(2);
   expect(attempts[1]).toBe(attempts[0]);
   expect(firstParts).toEqual([attempts[0].replace(/2$/, '1')]);
+  await expect(page.getByText('Procesos conectados', { exact: true })).toBeVisible();
+  for (const action of ['Omitir', 'Conservar ambos']) {
+    await navigation.getByRole('link', { name: 'Mis archivos', exact: true }).click();
+    await choose([{ name: 'apuntes.txt', mimeType: 'text/plain', buffer: Buffer.from('apuntes.txt') }]);
+    await expect(summary).toContainText('Duplicados por revisar: 1');
+    await summary.click();
+    await expect(page.getByText('El contenido coincide con «apuntes.txt».')).toBeVisible();
+    await expect(page.getByText('Procesos conectados', { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (action === 'Omitir') await page.screenshot({ path: info.outputPath('duplicado.png'), fullPage: true });
+    await page.getByRole('button', { name: action, exact: true }).click();
+    if (action === 'Omitir') await expect(page.getByText(/La subida se omitió/)).toBeVisible();
+    else await expect(page.getByText(/Completada/)).toHaveCount(5);
+  }
   await navigation.getByRole('link', { name: 'Mis archivos', exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: 'Seleccionar apuntes.txt', exact: true })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: 'Seleccionar apuntes (2).txt', exact: true })).toBeVisible();
   await page.getByRole('checkbox', { name: 'Seleccionar nota.txt' }).check();
   await page.getByRole('button', { name: 'Renombrar' }).click();
   await page.getByLabel('Nombre', { exact: true }).fill('renombrado.txt');
@@ -284,9 +300,15 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
     if (mobile) await page.getByRole('button', { name: /Seleccionar tod/ }).click();
     else await rows.last().getByRole('checkbox').click({ modifiers: ['Shift'] });
     await expect(page.getByText('3 seleccionados')).toBeVisible();
+    const batch = (action: string) => page.waitForResponse(response =>
+      response.url().endsWith('/entries/batch') && response.request().postDataJSON().action === action);
+    const trash = batch('trash');
     await page.getByRole('button', { name: 'Mover a papelera' }).click();
+    expect((await (await trash).json()).items).toHaveLength(3);
     await expect(page.getByRole('heading', { name: 'Sin resultados' })).toBeVisible();
+    const restore = batch('restore');
     await page.getByRole('button', { name: 'Deshacer' }).click();
+    expect((await (await restore).json()).items).toHaveLength(3);
     await expect(rows).toHaveCount(3);
     if (mobile) await page.setViewportSize({ width: 320, height: 650 });
     await page.getByRole('button', { name: 'Vista de cuadrícula' }).click();

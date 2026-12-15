@@ -174,6 +174,72 @@ suite('REST y PostgreSQL con almacenamiento real', () => {
     expect(JSON.stringify(events)).not.toContain('Auditoria sintetica');
   }, 20000);
 
+  test('verifica los originales, detecta duplicados y conserva ambas versiones', async () => {
+    const bytes = Buffer.from('contenido sintético');
+    const digest = Array.from(createHash('sha256').update(bytes).digest());
+    const fingerprint = createHash('sha256').update(JSON.stringify([bytes.length, [digest]])).digest('hex');
+    const folder = await write(client, 'post', '/folders').send({ name: 'Duplicados' }).expect(201);
+    const data = { name: 'prueba.txt', parentId: folder.body.id, mime: 'text/plain', size: bytes.length, fingerprint, duplicates: 'ask' };
+    const original = await put(data.name, data.mime, bytes, data.parentId);
+    const match = await write(client, 'post', '/uploads').send({ ...data, name: 'otro.txt' }).expect(409);
+    expect(match.body).toMatchObject({ code: 'files.duplicate', duplicateName: data.name });
+    const upload = await write(client, 'post', '/uploads').send({ ...data, fingerprint: 'incorrecta', overwrite: true }).expect(201);
+    const path = '/uploads/' + upload.body.id;
+    await write(client, 'put', path + '/parts/1').set('Content-Type', 'application/octet-stream').send(bytes).expect(204);
+    const conflict = await write(client, 'post', path + '/complete').send({ duplicates: 'ask', overwrite: true }).expect(409);
+    expect(conflict.body.code).toBe('files.duplicate');
+    const copy = await write(client, 'post', path + '/complete').send({ duplicates: 'keep', overwrite: true }).expect(201);
+    expect(copy.body.name).toBe('prueba (2).txt');
+    expect(await database.entry.count({ where: { ownerId: owner.id, contentHash: fingerprint, trashedAt: null } })).toBe(2);
+    const previous = await database.entry.update({ where: { id: original.id }, data: { contentHash: null } });
+    const { QueueService } = require('../dist/src/queue/queue.service');
+    await app.get(QueueService).enqueue('fingerprint', original.id);
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const row = await database.entry.findUniqueOrThrow({ where: { id: original.id } });
+      if (row.contentHash) break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    expect(await database.entry.findUnique({ where: { id: original.id } })).toMatchObject({ contentHash: fingerprint, updatedAt: previous.updatedAt });
+    await write(client, 'delete', '/entries/' + data.parentId).expect(204);
+    const fresh = await write(client, 'post', '/uploads').send({ ...data, parentId: '' }).expect(201);
+    await write(client, 'delete', '/uploads/' + fresh.body.id).expect(204);
+  });
+
+  test('limita los lotes y comunica los errores parciales sin repetir éxitos', async () => {
+    const folder = await write(client, 'post', '/folders').send({ name: 'Lotes' }).expect(201);
+    const id = folder.body.id;
+    const batch = body => write(client, 'post', '/entries/batch').send(body);
+    await batch({ action: 'trash', ids: [id, id] }).expect(400);
+    await batch({ action: 'move', ids: [id] }).expect(400);
+    await batch({ action: 'trash', ids: Array.from({ length: 25 }, () => randomUUID()) }).expect(400);
+    const missing = randomUUID();
+    const result = await batch({ action: 'trash', ids: [missing, id] }).expect(200);
+    expect(result.body.items).toEqual([{ id: missing, status: 404 }, { id, status: 200 }]);
+    await batch({ action: 'purge', ids: [id] }).expect(400);
+    expect((await batch({ action: 'restore', ids: [id] }).expect(200)).body.items[0].status).toBe(200);
+    const a = await put('a.txt', 'text/plain', Buffer.from('primer archivo'));
+    const b = await put('b.txt', 'text/plain', Buffer.from('segundo archivo'));
+    const ids = [a.id, b.id];
+    const copy = await batch({ action: 'copy', ids: [a.id], parentId: id }).expect(200);
+    expect(copy.body.items[0].status).toBe(200);
+    const move = await batch({ action: 'move', ids, parentId: id }).expect(200);
+    expect(move.body.items).toEqual([{ id: a.id, status: 409 }, { id: b.id, status: 200 }]);
+    expect(await database.entry.count({ where: { parentId: id, contentHash: { not: null }, trashedAt: null } })).toBe(2);
+    await batch({ action: 'trash', ids }).expect(200);
+    const purge = await batch({ action: 'purge', ids, confirmed: true }).expect(200);
+    expect(purge.body.items.map(item => item.status)).toEqual([202, 202]);
+  });
+
+  test('solo entrega métricas agregadas al propietario verificado', async () => {
+    const path = prefix + '/worker/metrics';
+    await request(server).get(path).expect(401);
+    const { body } = await client.get(path).expect(200);
+    expect(Object.keys(body).sort()).toEqual(['active', 'completed', 'failed', 'longestActiveSeconds', 'waiting', 'workers']);
+    expect(body.workers).toBeGreaterThan(0);
+    expect(body.completed).toBeGreaterThan(0);
+    for (const value of Object.values(body)) expect(Number.isInteger(value)).toBe(true);
+  });
+
   test('genera derivados, transmite video por rangos y prepara marcas de sesión', async () => {
     const pixels = await sharp({ create: { width: 100, height: 80, channels: 3, background: '#9080af' } }).png().toBuffer();
     const image = await put('muestra.png', 'image/png', pixels);
