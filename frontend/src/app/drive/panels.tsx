@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileJson, KeyRound, Languages, Link2, Monitor, Palette, RefreshCw, Trash2 } from 'lucide-react';
 import { sileo } from 'sileo';
@@ -13,6 +13,7 @@ import { Pagination, pageCount, pageSlice } from '@/components/pagination';
 import type { Locale } from '@/i18n/catalogs';
 import { BulkRevoke, PasswordPanel, TwoFactorPanel } from './security';
 import { Audit } from './audit';
+import { ImportDestination } from './import-destination';
 
 const linkStates = ['active', 'expired', 'exhausted', 'revoked'] as const;
 type Link = { status: typeof linkStates[number]; allowDownload: boolean; id: string; entryId: string; expiresAt: string; revokedAt?: string; remaining: number; maxUses: number; entryName?: string; lastRedeemedAt?: string };
@@ -22,6 +23,7 @@ const date = (iso: string, locale: Locale) => new Date(iso).toLocaleString(local
 const LINK_PAGE = 6;
 const SESSION_PAGE = 4;
 const IMPORT_PAGE = 5;
+const IMPORT_REVIEW_PAGE = 8;
 
 export function LinkPanel() {
   const { t, locale } = useI18n();
@@ -176,6 +178,12 @@ export function Imports({ parentId, folderName }: { parentId: string; folderName
   const { t } = useI18n();
   const [json, setJson] = useState('');
   const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [destinationId, setDestinationId] = useState(parentId);
+  const [destinationName, setDestinationName] = useState(folderName);
+  const [candidateSearch, setCandidateSearch] = useState('');
+  const [candidatePage, setCandidatePage] = useState(1);
+  const [jobSearch, setJobSearch] = useState('');
+  const [jobStatus, setJobStatus] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const jobs = useQuery({ queryKey: ['imports'], queryFn: () => api<ImportItem[]>('/imports'), refetchInterval: query => query.state.data?.some(item => ['queued', 'processing'].includes(item.state)) ? 4000 : false });
@@ -183,12 +191,27 @@ export function Imports({ parentId, folderName }: { parentId: string; folderName
   const [showConsent, setShowConsent] = useState(false);
   const [jobPage, setJobPage] = useState(1);
   const jobRows = jobs.data ?? [];
-  const jobPages = pageCount(jobRows.length, IMPORT_PAGE);
+  const filteredJobs = jobRows.filter(item => (!jobStatus || item.state === jobStatus)
+    && (!jobSearch.trim() || (item.name ?? item.url).toLowerCase().includes(jobSearch.trim().toLowerCase())
+      || item.url.toLowerCase().includes(jobSearch.trim().toLowerCase())));
+  const jobPages = pageCount(filteredJobs.length, IMPORT_PAGE);
   const currentJobPage = Math.min(jobPage, jobPages);
-  const visibleJobs = pageSlice(jobRows, currentJobPage, IMPORT_PAGE);
+  const visibleJobs = pageSlice(filteredJobs, currentJobPage, IMPORT_PAGE);
   const selected = candidates.filter((item) => item.checked);
+  const filteredCandidates = candidates.filter(item => !candidateSearch.trim()
+    || item.url.toLowerCase().includes(candidateSearch.trim().toLowerCase())
+    || item.name.toLowerCase().includes(candidateSearch.trim().toLowerCase()));
+  const candidatePages = pageCount(filteredCandidates.length, IMPORT_REVIEW_PAGE);
+  const currentCandidatePage = Math.min(candidatePage, candidatePages);
+  const visibleCandidates = pageSlice(filteredCandidates, currentCandidatePage, IMPORT_REVIEW_PAGE);
+  const visibleSelected = visibleCandidates.filter(item => item.checked).length;
   const suggestionUrls = selected.slice(0, 30).map((item) => item.url);
   const stateKey: Record<string, string> = { queued: 'panel.state.queued', processing: 'panel.state.processing', completed: 'panel.state.completed', failed: 'panel.state.failed' };
+
+  useEffect(() => {
+    setDestinationId(parentId);
+    setDestinationName(folderName);
+  }, [parentId, folderName]);
 
   async function run(action: () => Promise<void>) {
     setError('');
@@ -210,7 +233,8 @@ export function Imports({ parentId, folderName }: { parentId: string; folderName
   return <>
     <section className="panel">
       <h2><FileJson size={20} /> {t('panel.importTitle')}</h2>
-      <p>{t('panel.importDest')} <strong>{folderName}</strong></p>
+      <ImportDestination initialId={parentId} selectedName={destinationName}
+        onSelect={(id, name) => { setDestinationId(id); setDestinationName(name); }} />
       <form onSubmit={inspect} className="stack">
         <label htmlFor="import-json">{t('panel.jsonContent')}</label>
         <textarea id="import-json" rows={5} required value={json} onChange={(event) => { setJson(event.target.value); setShowConsent(false); setCandidates([]); }} placeholder={'{ "foto": "https://ejemplo.com/foto.jpg" }'} />
@@ -225,23 +249,40 @@ export function Imports({ parentId, folderName }: { parentId: string; folderName
       </form>
       {error && <p className="error" role="alert">{error}</p>}
       {candidates.length > 0 && <div className="candidate-list">
-        {candidates.map((item, index) => <article className="candidate" key={item.url}>
+        <div className="import-result-meta">
+          <span>{t('importUi.reviewCount', { selected: selected.length, total: candidates.length })}</span>
+          <span>{t('importUi.pageCount', { page: currentCandidatePage, pages: candidatePages })}</span>
+        </div>
+        <div className="import-review-tools">
+          <input type="search" aria-label={t('importUi.searchCandidates')} value={candidateSearch}
+            onChange={event => { setCandidateSearch(event.target.value); setCandidatePage(1); setShowConsent(false); }}
+            placeholder={t('importUi.searchCandidates')} />
+          <button type="button" className="secondary" onClick={() => {
+            setShowConsent(false);
+            const selectVisible = visibleSelected !== visibleCandidates.length;
+            const urls = new Set(visibleCandidates.map(item => item.url));
+            setCandidates(rows => rows.map(row => urls.has(row.url) ? { ...row, checked: selectVisible } : row));
+          }}>{t(visibleSelected === visibleCandidates.length ? 'importUi.clearVisible' : 'importUi.selectVisible')}</button>
+        </div>
+        {visibleCandidates.length === 0 && <p>{t('importUi.noCandidateMatches')}</p>}
+        <div className="import-candidate-list">{visibleCandidates.map((item, index) => <article className="import-candidate" key={item.url}>
           <label><input type="checkbox" checked={item.checked} onChange={(event) => {
             setShowConsent(false);
-            setCandidates((rows) => rows.map((row, key) => key === index ? { ...row, checked: event.target.checked } : row));
+            setCandidates((rows) => rows.map((row) => row.url === item.url ? { ...row, checked: event.target.checked } : row));
           }} /> <span>{item.url}{item.kind && <small>{item.kind}</small>}</span></label>
-          <input aria-label={t('panel.fileName', { index: index + 1 })} placeholder={t('panel.optionalName')} maxLength={200} value={item.name} onChange={(event) => {
-            setCandidates((rows) => rows.map((row, key) => key === index ? { ...row, name: event.target.value } : row));
+          <input aria-label={t('panel.fileName', { index: (currentCandidatePage - 1) * IMPORT_REVIEW_PAGE + index + 1 })} placeholder={t('panel.optionalName')} maxLength={200} value={item.name} onChange={(event) => {
+            setCandidates((rows) => rows.map((row) => row.url === item.url ? { ...row, name: event.target.value } : row));
           }} />
-        </article>)}
+        </article>)}</div>
+        <Pagination page={currentCandidatePage} pages={candidatePages} onSelect={setCandidatePage} />
         <div className="actions">
           <button className="primary" disabled={!selected.length || busy} onClick={() => run(async () => {
-            await api('/imports', 'POST', { parentId, items: selected.map(({ url, name }) => ({ url, ...(name.trim() ? { name } : {}) })) });
+            await api('/imports', 'POST', { parentId: destinationId, items: selected.map(({ url, name }) => ({ url, ...(name.trim() ? { name } : {}) })) });
             setCandidates([]); setShowConsent(false); await jobs.refetch(); sileo.success({ title: t('panel.importQueued') });
           })}>{t(selected.length === 1 ? 'panel.saveFilesOne' : 'panel.saveFilesOther', { count: selected.length })}</button>
           {deepseek.data?.configured && <button className="secondary" disabled={!selected.length || busy} onClick={() => setShowConsent(!showConsent)}>{t('panel.suggestDeepseek')}</button>}
         </div>
-        {deepseek.data?.configured && <p>{t('panel.deepseekHint')}</p>}
+        {deepseek.data?.configured && <p>{t('panel.deepseekHint')} {t('importUi.deepseekLimit')}</p>}
         {showConsent && <div className="consent">
           <p>{t('panel.consentText')}</p>
           <ul>{suggestionUrls.map((url) => <li key={url}>{url}</li>)}</ul>
@@ -256,14 +297,23 @@ export function Imports({ parentId, folderName }: { parentId: string; folderName
     <section className="panel">
       <h2><RefreshCw size={19} /> {t('panel.recentImports')}</h2>
       {jobs.error && <p className="error">{message(jobs.error)}</p>}
+      <div className="import-job-toolbar">
+        <input type="search" aria-label={t('importUi.searchImports')} placeholder={t('importUi.searchImports')}
+          value={jobSearch} onChange={event => { setJobSearch(event.target.value); setJobPage(1); }} />
+        <select aria-label={t('importUi.filterState')} value={jobStatus} onChange={event => { setJobStatus(event.target.value); setJobPage(1); }}>
+          <option value="">{t('importUi.allStates')}</option>
+          {Object.entries(stateKey).map(([state, key]) => <option key={state} value={state}>{t(key)}</option>)}
+        </select>
+      </div>
       {jobRows.length === 0 && <p>{t('panel.noImports')}</p>}
+      {jobRows.length > 0 && filteredJobs.length === 0 && <p>{t('importUi.noMatches')}</p>}
       {visibleJobs.map((item) => <article className="transfer" key={item.id}>
         <div><strong>{item.name || item.url}</strong><small>{t(stateKey[item.state] ?? item.state)}{item.error && ' · ' + item.error}</small></div>
         {item.state === 'failed' && <button className="secondary" onClick={() => run(async () => {
           await api('/imports/' + item.id + '/retry', 'POST'); await jobs.refetch();
         })}>{t('panel.retry')}</button>}
       </article>)}
-      <Pagination page={currentJobPage} pages={jobPages} onSelect={setJobPage} />
+      {filteredJobs.length > 0 && <Pagination page={currentJobPage} pages={jobPages} onSelect={setJobPage} />}
     </section>
   </>;
 }

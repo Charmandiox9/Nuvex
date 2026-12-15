@@ -1,0 +1,143 @@
+.import-destination {
+  display: grid;
+  gap: 13px;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--canvas);
+}
+.import-destination-heading,
+.import-folder-browser-heading,
+.import-create-row,
+.import-folder-path,
+.import-path-segment {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.import-destination-heading,
+.import-folder-browser-heading {
+  justify-content: space-between;
+}
+.import-destination-heading h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.import-destination-heading p {
+  margin: 3px 0 0;
+  font-size: 13px;
+}
+.import-selected-destination {
+  max-width: 48%;
+  overflow: hidden;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.import-folder-path {
+  flex-wrap: wrap;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.import-path-segment { max-width: 100%; }
+.import-path-segment .text-button {
+  max-width: min(34vw, 220px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.import-folder-browser { min-width: 0; }
+.import-folder-browser-heading strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.import-folder-list {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+.import-folder-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+}
+.import-folder-row:hover,
+.import-folder-row:focus-visible { border-color: var(--line); background: var(--surface); }
+.import-folder-row svg:first-child { color: var(--accent); }
+.import-folder-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.import-folder-empty { margin: 10px 0; font-size: 13px; }
+.import-create-folder {
+  display: grid;
+  gap: 7px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.import-create-folder > label { font-size: 13px; font-weight: 600; }
+.import-create-row input { flex: 1; min-width: 0; }
+.import-spinner { animation: import-spin 1s linear infinite; }
+@keyframes import-spin { to { transform: rotate(360deg); } }
+.import-review-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+.import-review-tools input[type="search"] { min-width: 0; }
+.import-review-tools .secondary { white-space: nowrap; }
+.import-result-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: baseline;
+  margin: 8px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.import-candidate-list { display: grid; gap: 8px; }
+.import-candidate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(140px, 0.42fr);
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--sidebar);
+}
+.import-candidate label { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.import-candidate label input { flex: none; margin-top: 3px; }
+.import-candidate label span { min-width: 0; overflow-wrap: anywhere; }
+.import-candidate label small { display: block; margin-top: 3px; }
+.import-candidate > input { width: 100%; min-width: 0; }
+.import-job-toolbar { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; }
+.import-job-toolbar input { flex: 1; min-width: 120px; }
+.import-job-toolbar select { width: auto; min-width: 130px; }
+@media (max-width: 600px) {
+  .import-destination { padding: 12px; }
+  .import-candidate { grid-template-columns: minmax(0, 1fr); }
+  .import-review-tools { grid-template-columns: minmax(0, 1fr); }
+  .import-review-tools .secondary { justify-self: start; }
+  .import-job-toolbar { align-items: stretch; flex-direction: column; }
+  .import-job-toolbar select { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .import-spinner { animation-duration: 2s; }
+}
