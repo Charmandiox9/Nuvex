@@ -47,4 +47,28 @@ test('cambia la contraseña desde ajustes', async ({ page }) => {
   await panel.getByRole('button', { name: 'Guardar contraseña' }).click();
   await expect(page.getByText('Contraseña actualizada')).toBeVisible();
   await expect(panel.locator('#pw-current')).toHaveValue('');
+  const sessions = page.locator('section.panel').filter({ hasText: 'Sesiones activas' });
+  await expect(sessions.getByText(/Última actividad/)).toBeVisible();
+  await expect(sessions.getByText(/Chrome/)).toBeVisible();
+  const { createDatabase } = await import('../../dist/prisma/client.js');
+  const db = createDatabase();
+  try {
+    const owner = await db.owner.findUniqueOrThrow({ where: { username } });
+    await db.session.updateMany({ where: { ownerId: owner.id }, data: {
+      createdAt: new Date(Date.now() - 11 * 60_000), confirmedAt: null,
+    } });
+    await sessions.getByRole('button', { name: 'Cerrar todas las demás sesiones' }).click();
+    const confirm = sessions.getByRole('button', { name: 'Confirmar' });
+    await confirm.click();
+    await expect(sessions.getByRole('alert')).toContainText('Confirma tu contraseña');
+    await sessions.getByLabel('Contraseña actual').fill(next);
+    await confirm.click();
+    await expect(confirm).toHaveCount(0);
+    await expect(page.getByText('Identidad confirmada')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await db.session.deleteMany({ where: { ownerId: owner.id } });
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await expect(page).toHaveURL(/\/\?next=/);
+    await expect(sessions).toHaveCount(0);
+  } finally { await db.$disconnect(); }
 });

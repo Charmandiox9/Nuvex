@@ -184,6 +184,30 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
   await expect(page.getByText('No hay enlaces con este estado.')).toBeVisible();
   await status.selectOption('revoked');
   await expect(shared).toContainText('Revocado');
+  await test.step('revoca en lote y retira el contenido de la vista del invitado', async () => {
+    const links = await page.request.get('/api/v1/shares/page?status=revoked');
+    const { entryId } = (await links.json()).items[0];
+    const created = await page.request.post('/api/v1/shares', {
+      headers: { 'X-Nuvex-Request': '1' }, data: { entryId, allowDownload: true },
+    });
+    expect(created.status()).toBe(201);
+    const link = await created.json();
+    const visitor = await browser.newContext();
+    try {
+      const guest = await visitor.newPage();
+      await guest.goto(new URL(link.path, page.url()).href);
+      await guest.getByLabel('Código de invitado').fill(link.code);
+      await guest.getByRole('button', { name: 'Abrir enlace' }).click();
+      await expect(guest.getByRole('heading', { name: 'renombrado.txt' })).toBeVisible();
+      await page.getByRole('button', { name: 'Revocar todos los enlaces' }).click();
+      await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
+      await expect(shared).toHaveCount(2);
+      await guest.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+      await expect(guest.getByLabel('Código de invitado')).toBeVisible({ timeout: 10000 });
+      await expect(guest.getByText('renombrado.txt')).toHaveCount(0);
+      await expect(guest.getByRole('link', { name: 'Descargar' })).toHaveCount(0);
+    } finally { await visitor.close(); }
+  });
   await storageButton.click();
   const report = await page.request.get('/api/v1/storage/overview');
   expect(report.ok()).toBe(true);

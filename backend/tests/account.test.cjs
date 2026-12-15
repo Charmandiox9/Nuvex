@@ -39,9 +39,18 @@ suite('Gestion de cuenta del propietario', () => {
 
   test('cambia contrasena, regenera codigos, re-enrola y desactiva 2FA', async () => {
     const login = await write(client, 'post', '/auth/login').send({ username, password }).expect(200);
-    const enrollment = await write(client, 'post', '/auth/totp').send({ code: codeFor(login.body.setupKey) }).expect(200);
+    await write(client, 'post', '/auth/reauth').send({ currentPassword: password }).expect(401);
+    const enrollment = await write(client, 'post', '/auth/totp').set('User-Agent', 'Mozilla/5.0 (Android 13; private-marker) Chrome/130.0').send({ code: codeFor(login.body.setupKey) }).expect(200);
     expect(enrollment.body.recoveryCodes).toHaveLength(10);
     const oldRecovery = enrollment.body.recoveryCodes[0];
+    const sessions = await client.get(prefix + '/auth/sessions').expect(200);
+    const current = sessions.body.find(row => row.current);
+    expect(current).toMatchObject({ device: 'Android', browser: 'Chrome' });
+    expect(current.lastSeenAt).toBeTruthy();
+    const stored = await database.session.findUniqueOrThrow({ where: { publicId: current.id } });
+    expect(JSON.stringify(sessions.body)).not.toContain(stored.tokenHash);
+    expect(JSON.stringify(sessions.body)).not.toContain('private-marker');
+    await write(client, 'delete', '/auth/sessions/' + current.id).expect(204);
     await client.get(prefix + '/auth/me').expect(200);
 
     await write(client, 'post', '/auth/password').send({ currentPassword: 'incorrecta', newPassword: 'otra password 123456' }).expect(401);
@@ -61,12 +70,15 @@ suite('Gestion de cuenta del propietario', () => {
     const begin = await write(client, 'post', '/auth/totp/enroll').send({ currentPassword: password }).expect(200);
     expect(begin.body.setupKey).toBeTruthy();
     expect(begin.body.qr).toMatch(/^data:image\/png;base64,/);
-    const confirm = await write(client, 'post', '/auth/totp/confirm').send({ code: codeFor(begin.body.setupKey) }).expect(200);
+    const enrollmentCode = codeFor(begin.body.setupKey);
+    const confirm = await write(client, 'post', '/auth/totp/confirm').send({ code: enrollmentCode }).expect(200);
     expect(confirm.body.recoveryCodes).toHaveLength(10);
     await client.get(prefix + '/auth/me').expect(200);
 
     await write(client, 'post', '/auth/2fa/disable').send({ currentPassword: password, code: '000000' }).expect(401);
-    await write(client, 'post', '/auth/2fa/disable').send({ currentPassword: password, code: codeFor(begin.body.setupKey) }).expect(204);
+    await write(client, 'post', '/auth/2fa/disable').send({ currentPassword: password, code: enrollmentCode }).expect(401);
+    const nextCode = new TOTP({ secret: Secret.fromBase32(begin.body.setupKey) }).generate({ timestamp: Date.now() + 30000 });
+    await write(client, 'post', '/auth/2fa/disable').send({ currentPassword: password, code: nextCode }).expect(204);
     const afterDisable = await write(request.agent(server), 'post', '/auth/login').send({ username, password }).expect(200);
     expect(afterDisable.body.stage).toBe('enroll');
   });
@@ -85,6 +97,21 @@ suite('Gestion de cuenta del propietario', () => {
     await write(session, 'post', '/auth/recovery').send({ code: enrolled.body.recoveryCodes[0] }).expect(200);
     await session.get(prefix + '/auth/me').expect(200);
 
+    const current = (await session.get(prefix + '/auth/sessions')).body.find(row => row.current);
+    const past = new Date(Date.now() - 11 * 60_000);
+    await database.session.update({ where: { publicId: current.id }, data: { createdAt: past, lastSeenAt: past } });
+    for (const path of ['/auth/sessions/revoke-all', '/shares/revoke-all', '/entries/synthetic/purge']) {
+      const blocked = await write(session, 'post', path).send(path.endsWith('/purge') ? { confirmed: true } : {}).expect(403);
+      expect(blocked.body.code).toBe('auth.confirmRequired');
+    }
+    await write(session, 'post', '/auth/reauth').send({ currentPassword: 'incorrecta' }).expect(401);
+    await write(session, 'post', '/auth/sessions/revoke-all').send({}).expect(403);
+    await other.get(prefix + '/auth/me').expect(200);
+    await write(session, 'post', '/auth/reauth').send({ currentPassword: password }).expect(204);
+    const confirmed = await database.session.findUniqueOrThrow({ where: { publicId: current.id } });
+    expect(confirmed.lastSeenAt.getTime()).toBeGreaterThan(past.getTime());
+    expect(confirmed.expiresAt.toISOString()).toBe(current.expiresAt);
+    expect(await database.audit.count({ where: { ownerId: owner.id, action: 'auth.confirmed' } })).toBe(1);
     const revoked = await write(session, 'post', '/auth/sessions/revoke-all').send({}).expect(200);
     expect(revoked.body.revoked).toBeGreaterThanOrEqual(1);
     await other.get(prefix + '/auth/me').expect(401);
