@@ -24,3 +24,9 @@ El navegador entra a través de Caddy. Next.js sirve la interfaz. NestJS recibe 
 ## Operación
 
 Los servicios internos usan una red de datos sin puertos publicados. La API y el worker requieren salida para los proveedores opcionales y las descargas remotas. La restricción de las solicitudes a destinos públicos se aplica en el descargador. Conserva las redes de Docker y el firewall del host como otra capa de control. La publicación en internet requiere una configuración de proxy distinta que exponga únicamente la superficie de invitado.
+
+## Huellas de contenido
+
+Para cada bloque de 8 MiB del original se calcula SHA-256. La huella es el SHA-256 hexadecimal del JSON compacto de `[tamañoEnBytes, listaDeDigests]`, con cada digest como una lista de 32 bytes. Un archivo vacío usa la lista vacía. El navegador permite avisar antes de transferir. Solo el servidor escribe la huella verificada en la entrada, después de leer el original por bloques. Las copias heredan la huella y las importaciones la calculan sobre el archivo descargado.
+
+Cada minuto, mantenimiento recorre con cursor hasta ocho originales sin huella y encola trabajos `fingerprint` por identificador. El worker recupera el original, incluso cuando se guardó con compresión reversible, y actualiza la huella si la entrada sigue vigente y no ha cambiado. Mientras se completa el recorrido, los archivos pendientes de verificar quedan fuera de la comparación. El panel de transferencias consulta únicamente contadores agregados de BullMQ.
