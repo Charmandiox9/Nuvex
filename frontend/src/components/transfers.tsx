@@ -23,6 +23,7 @@ export function Transfers({ transfers, cancel, retry, skip }: {
   useEffect(() => setPage(1), [filter, search, pageSize]);
   useEffect(() => { if (page > pages) setPage(pages); }, [page, pages]);
   const interrupted = filtered.filter(item => item.state === 'interrupted');
+  const duplicates = filtered.filter(item => item.state === 'duplicate');
   return <section className="panel">
     <h2><ArrowUpFromLine size={20} /> {t('transfers.title')}</h2>
     {transfers.length > 0 && <div className="transfer-list-tools">
@@ -43,6 +44,14 @@ export function Transfers({ transfers, cancel, retry, skip }: {
         onClick={() => interrupted.forEach(item => retry(item.id))}>
         <RotateCcw size={16} aria-hidden="true" /> {t('transferList.retryAll', { count: interrupted.length })}
       </button>}
+      {duplicates.length > 1 && <div className="actions">
+        <button type="button" className="secondary" onClick={() => { duplicates.forEach(item => void skip(item.id)); }}>
+          {t('transferList.skipAll', { count: duplicates.length })}
+        </button>
+        <button type="button" className="primary" onClick={() => duplicates.forEach(item => retry(item.id))}>
+          {t('transferList.keepAll', { count: duplicates.length })}
+        </button>
+      </div>}
       <p className="transfer-list-count" role="status">{t('transferList.results', { shown: visible.length, total: filtered.length })}</p>
     </div>}
     {transfers.length === 0 && <p>{t('transfers.empty')}</p>}
