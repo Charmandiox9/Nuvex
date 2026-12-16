@@ -37,10 +37,12 @@ const actions: Record<string, string> = {
 export function Audit() {
   const { t, locale } = useI18n();
   const [page, setPage] = useState(1);
+  const [actionFilter, setActionFilter] = useState('');
   const query = useInfiniteQuery({
-    queryKey: ['audit'], staleTime: 0,
+    queryKey: ['audit', actionFilter], staleTime: 0,
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => api<AuditPage>('/audit?limit=' + PAGE_SIZE
+      + (actionFilter ? '&action=' + encodeURIComponent(actionFilter) : '')
       + (pageParam ? '&cursor=' + encodeURIComponent(pageParam) : '')),
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
@@ -60,6 +62,13 @@ export function Audit() {
 
   return <section className="panel">
     <h2><History size={20} /> {t('audit.title')}</h2>
+    <label htmlFor="audit-action-filter">{t('audit.filterAction')}</label>
+    <select id="audit-action-filter" value={actionFilter} onChange={event => { setActionFilter(event.target.value); setPage(1); }}>
+      <option value="">{t('audit.filterAll')}</option>
+      <option value="auth.">{t('audit.filterAuth')}</option>
+      <option value="share.">{t('audit.filterShares')}</option>
+      <option value="file.">{t('audit.filterFiles')}</option>
+    </select>
     {query.error && <p className="error" role="alert">{message(query.error)}</p>}
     {query.isSuccess && rows.length === 0 && <p>{t('audit.empty')}</p>}
     {rows.map((row) => <article className="transfer" key={row.id}>

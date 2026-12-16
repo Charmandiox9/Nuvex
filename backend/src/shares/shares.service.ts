@@ -72,6 +72,17 @@ export class SharesService {
     });
   }
 
+  async renew(ownerId: string, id: string) {
+    const share = await this.db.client.share.findFirst({ where: { id, ownerId, revokedAt: null } });
+    if (!share) throw new AppException('share.unavailable', 'Enlace no disponible.', 404);
+    const now = Date.now();
+    const base = Math.max(now, share.expiresAt.getTime());
+    const maxAllowed = now + 720 * 3600_000;
+    const next = new Date(Math.min(maxAllowed, base + 24 * 3600_000));
+    await this.db.client.share.update({ where: { id }, data: { expiresAt: next } });
+    return { expiresAt: next.toISOString() };
+  }
+
   async list(ownerId: string, { status, cursor, limit }: SharePageQuery) {
     const now = new Date();
     const filters = {

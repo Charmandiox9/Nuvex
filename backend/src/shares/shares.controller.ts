@@ -43,6 +43,11 @@ export class ShareController {
     await this.shares.send((await this.auth.session(req)).ownerId, id, body.to, body.code);
   }
 
+  @Post(':id/renew') @HttpCode(200)
+  async renew(@Req() req: Request, @Param('id') id: string) {
+    return this.shares.renew((await this.auth.session(req)).ownerId, id);
+  }
+
   @Post('revoke-all') @HttpCode(200)
   @ApiOkResponse({ description: 'Revoca enlaces vigentes, incluidos los que no admiten más canjes.', schema: {
     type: 'object', properties: { revoked: { type: 'integer' } },
