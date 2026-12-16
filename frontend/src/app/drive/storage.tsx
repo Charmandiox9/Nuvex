@@ -1,12 +1,14 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CopyCheck, Files, HardDrive, Layers, PieChart, RotateCcw, Trash2 } from 'lucide-react';
+import { CopyCheck, Files, Folder, HardDrive, Layers, PieChart, RotateCcw, Trash2 } from 'lucide-react';
 import { sileo } from 'sileo';
 import { api } from '@/lib/api';
 import { formatBytes, message } from '@/lib/format';
 import { useI18n } from '@/i18n/provider';
+import { drivePath } from './routes';
 
 type StorageOverview = {
   used: string;
@@ -14,7 +16,7 @@ type StorageOverview = {
   trashBytes: string;
   failedMediaCount: number;
   volume: { availableBytes: string; totalBytes: string; measuredAt: string } | null;
-  largestFiles: { id: string; name: string; size: string }[];
+  largestFiles: { id: string; name: string; parentId: string; size: string }[];
   categories: { category: string; bytes: string; count: number }[];
   duplicateGroups: { hash: string; size: string; files: { id: string; name: string; parentId: string; updatedAt: string }[] }[];
 };
@@ -99,7 +101,11 @@ export function StoragePanel({ openTrash }: { openTrash: () => void }) {
       <h2 id="storage-largest"><Files size={20} aria-hidden="true" /> {t('storage.largest')}</h2>
       {largestFiles.length > 0 ? <ol className="storage-files" role="list">
         {largestFiles.map((file) => <li className="transfer" key={file.id}>
-          <strong>{file.name}</strong><span>{formatBytes(file.size, locale)}</span>
+          <Link className="storage-file-link" href={drivePath('files', file.parentId)} title={t('storage.openLocation')}>
+            <Folder size={15} aria-hidden="true" />
+            <strong>{file.name}</strong>
+          </Link>
+          <span>{formatBytes(file.size, locale)}</span>
         </li>)}
       </ol> : <p>{t('storage.empty')}</p>}
     </section>
@@ -116,7 +122,14 @@ export function StoragePanel({ openTrash }: { openTrash: () => void }) {
         {duplicateGroups.map((group) => <article className="transfer" key={group.hash}>
           <div>
             <strong>{t('storage.duplicateGroup', { count: group.files.length, size: formatBytes(group.size, locale) })}</strong>
-            <small>{group.files.map(file => file.name).join(' · ')}</small>
+            <div className="storage-duplicate-links">
+              {group.files.map(file => (
+                <Link key={file.id} className="storage-file-link" href={drivePath('files', file.parentId)} title={t('storage.openLocation')}>
+                  <Folder size={13} aria-hidden="true" />
+                  <span>{file.name}</span>
+                </Link>
+              ))}
+            </div>
           </div>
           <button type="button" className="secondary" disabled={busy} onClick={() => void trashExtras(group.files.slice(1).map(file => file.id))}>
             {t('storage.trashExtraCopies')}
