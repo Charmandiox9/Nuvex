@@ -885,10 +885,10 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
                 className={[selected.includes(row.id) ? 'row-selected' : '', draggingIds.includes(row.id) ? 'row-dragging' : '', dropFolderId === row.id ? 'row-drop' : ''].filter(Boolean).join(' ')}
                 draggable={view !== 'trash'}
                 onClickCapture={event => {
-                  if (event.shiftKey && event.target instanceof Element && event.target.closest('.entry-button')) {
+                  if ((event.shiftKey || event.ctrlKey || event.metaKey) && event.target instanceof Element && event.target.closest('.entry-button')) {
                     event.preventDefault();
                     event.stopPropagation();
-                    toggleRow(row.id, true);
+                    toggleRow(row.id, event.shiftKey);
                   }
                 }}
                 onDragStart={(event) => startRowDrag(event, row)}
