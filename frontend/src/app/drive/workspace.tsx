@@ -118,6 +118,8 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   const [draggingIds, setDraggingIds] = useState<string[]>([]);
   const [dropFolderId, setDropFolderId] = useState<string>();
   const [fileDragActive, setFileDragActive] = useState(false);
+  const [selectionBox, setSelectionBox] = useState<{ left: number; top: number; width: number; height: number }>();
+  const marquee = useRef<{ startX: number; startY: number; additive: boolean; base: string[]; moved: boolean } | undefined>(undefined);
   const listing = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -649,6 +651,61 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     return () => window.removeEventListener('keydown', onListingKey);
   }, [active, changingTrash, folderReady, router, rows, showListing, view, viewerId]);
 
+  function startMarquee(event: React.MouseEvent<HTMLElement>) {
+    if (event.button !== 0 || !showListing || !folderReady || !rows.length || document.querySelector('dialog[open]') || viewerId) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || target.closest('.entries article, a, button, input, select, textarea, label, .selection, .listing-tools, .gallery-types, .pagination, .topbar, .sidebar, .row-menu')) return;
+    marquee.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      additive: event.shiftKey || event.ctrlKey || event.metaKey,
+      base: selected,
+      moved: false,
+    };
+  }
+
+  useEffect(() => {
+    function onMove(event: MouseEvent) {
+      const state = marquee.current;
+      if (!state) return;
+      const dx = event.clientX - state.startX;
+      const dy = event.clientY - state.startY;
+      if (!state.moved && Math.hypot(dx, dy) <= 6) return;
+      if (!state.moved) {
+        state.moved = true;
+        document.body.classList.add('is-marquee-selecting');
+      }
+      const left = Math.min(state.startX, event.clientX);
+      const top = Math.min(state.startY, event.clientY);
+      const right = Math.max(state.startX, event.clientX);
+      const bottom = Math.max(state.startY, event.clientY);
+      setSelectionBox({ left, top, width: right - left, height: bottom - top });
+      const cards = listing.current?.querySelectorAll<HTMLElement>('.entries article[data-entry-id]') ?? [];
+      const hits: string[] = [];
+      for (const card of cards) {
+        const rect = card.getBoundingClientRect();
+        if (rect.right >= left && rect.left <= right && rect.bottom >= top && rect.top <= bottom) {
+          const id = card.dataset.entryId;
+          if (id) hits.push(id);
+        }
+      }
+      setSelected(state.additive ? Array.from(new Set([...state.base, ...hits])) : hits);
+    }
+    function onUp() {
+      if (!marquee.current) return;
+      marquee.current = undefined;
+      setSelectionBox(undefined);
+      document.body.classList.remove('is-marquee-selecting');
+    }
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      document.body.classList.remove('is-marquee-selecting');
+    };
+  }, []);
+
   if (expired || !me.data) return <main className="session-check"><Brand /><p role={me.error ? 'alert' : 'status'}>{me.error ? message(me.error) : t('drive.opening')}</p></main>;
 
   const filterControls = <>
@@ -705,7 +762,8 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
         }}><LogOut size={16} /> {t('drive.logout')}</button>
       </div>
     </aside>
-    <section className="workspace" onDragOver={workspaceDragOver} onDragLeave={workspaceDragLeave} onDrop={workspaceDrop}>
+    <section className="workspace" onMouseDown={startMarquee} onDragOver={workspaceDragOver} onDragLeave={workspaceDragLeave} onDrop={workspaceDrop}>
+      {selectionBox && <div className="selection-box" aria-hidden="true" style={selectionBox} />}
       {fileDragActive && view !== 'trash' && <div className="drop-overlay" aria-hidden="true"><ArrowUpFromLine size={26} /><span>{t('drive.dropToUpload')}</span></div>}
       <header className="topbar">
         <div className="topbar-inner">
@@ -882,6 +940,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
               return <Fragment key={row.id}>
               {showGroup && <h2 className="gallery-month">{group}</h2>}
               <article
+                data-entry-id={row.id}
                 className={[selected.includes(row.id) ? 'row-selected' : '', draggingIds.includes(row.id) ? 'row-dragging' : '', dropFolderId === row.id ? 'row-drop' : ''].filter(Boolean).join(' ')}
                 draggable={view !== 'trash'}
                 onClickCapture={event => {

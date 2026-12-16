@@ -168,6 +168,8 @@ progress::-moz-progress-bar { background: var(--accent); }
 .view-toggle { display: inline-flex; gap: 3px; }
 .view-toggle .icon-button[aria-pressed=true] { background: var(--raised); color: var(--accent); border-color: #526452; }
 .selection { padding: 10px; margin-bottom: 13px; border: 1px solid var(--line); background: var(--sidebar); border-radius: 10px; }
+.selection-box { position: fixed; z-index: 20; pointer-events: none; border: 1.5px solid var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); border-radius: 6px; }
+body.is-marquee-selecting { user-select: none; }
 .selection-chip { min-height: 38px; padding: 6px 11px; font-size: 13px; white-space: nowrap; }
 .entry-shared { display: inline-flex; align-items: center; margin-left: 6px; padding: 2px; border-radius: 5px; color: var(--accent); vertical-align: middle; }
 .entry-shared:hover { background: var(--surface); }
