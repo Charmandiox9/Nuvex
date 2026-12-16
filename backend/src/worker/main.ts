@@ -43,7 +43,8 @@ async function processJob(job: Job<{ id: string; guestId?: string }>) {
 }
 
 async function run() {
-  const worker = new Worker(queueName, processJob, { connection: { ...redisOptions(), maxRetriesPerRequest: null }, concurrency: 1, metrics: { maxDataPoints: 60 } });
+  const concurrency = Math.min(Math.max(Math.trunc(Number(process.env.NUVEX_WORKER_CONCURRENCY) || 3), 1), 8);
+  const worker = new Worker(queueName, processJob, { connection: { ...redisOptions(), maxRetriesPerRequest: null }, concurrency, metrics: { maxDataPoints: 60 } });
   worker.on('error', (error) => log('error', 'worker connection error', { error: error.message }));
   worker.on('failed', (job, error) => {
     if (!job) return;
