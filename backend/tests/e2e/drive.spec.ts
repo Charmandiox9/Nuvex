@@ -91,7 +91,7 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
   expect(queries.some(query => query.includes('query Preview'))).toBe(false);
   await page.clock.fastForward(10_000);
   expect(queries.filter(query => query.includes('query Drive'))).toHaveLength(1);
-  await page.getByRole('link', { name: 'Documentos', exact: true }).click();
+  await page.locator('.workspace-heading').getByRole('link', { name: 'Documentos', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Documentos' })).toBeVisible();
   let releaseParts = () => {};
   const partsPaused = new Promise<void>((resolve) => { releaseParts = resolve; });
