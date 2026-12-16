@@ -713,7 +713,17 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
             <button className="icon-button" aria-label={t('drive.toggleSidebar')} title={t('drive.toggleSidebar')} onClick={toggleSidebar}>
               {sidebarOpen ? <PanelLeftClose size={18} /> : <PanelLeftOpen size={18} />}
             </button>
-            <div className="breadcrumbs"><span>Drive</span><ChevronRight size={14} /><span>{t(sections.find((item) => item.id === view)?.key ?? '')}</span></div>
+            <nav className="breadcrumbs" aria-label={t('drive.location')}>
+              <Link href={drivePath('files')}>Drive</Link>
+              <ChevronRight size={14} aria-hidden="true" />
+              {folderId && folderReady ? <Link href={drivePath('files')}>{t(sections.find((item) => item.id === view)?.key ?? '')}</Link>
+                : <span aria-current="page">{t(sections.find((item) => item.id === view)?.key ?? '')}</span>}
+              {view === 'files' && folderId && folderReady && path.map((folder, index) => (
+                index < path.length - 1
+                  ? <Fragment key={folder.id}><ChevronRight size={14} aria-hidden="true" /><Link href={drivePath('files', folder.id)}>{folder.name}</Link></Fragment>
+                  : <Fragment key={folder.id}><ChevronRight size={14} aria-hidden="true" /><span aria-current="page">{folder.name}</span></Fragment>
+              ))}
+            </nav>
           </div>
           <div className="topbar-tools">
             {showListing && <label className="search"><Search size={17} /><input ref={searchBox} type="search" maxLength={200} aria-keyshortcuts="Control+k Meta+k" aria-label={t('drive.searchAria')} placeholder={t('drive.searchPlaceholder')} value={search} onChange={(event) => { changeSearch(event.target.value); setSelected([]); }} /><kbd suppressHydrationWarning>{typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K'}</kbd></label>}

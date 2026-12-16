@@ -152,7 +152,9 @@ progress::-moz-progress-bar { background: var(--accent); }
 .topbar-tools { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .transfer-summary { max-width: 100%; text-align: start; font-variant-numeric: tabular-nums; }
 .transfer-summary svg { flex: none; }
-.breadcrumbs { display: flex; align-items: center; gap: 7px; color: var(--muted); white-space: nowrap; }
+.breadcrumbs { display: flex; align-items: center; gap: 7px; color: var(--muted); white-space: nowrap; min-width: 0; overflow: hidden; }
+.breadcrumbs a { overflow: hidden; text-overflow: ellipsis; }
+.breadcrumbs a:hover { color: var(--accent); }
 .breadcrumbs span:last-child { color: var(--text); }
 .search { position: relative; display: flex; width: min(330px, 100%); color: var(--muted); }
 .search svg { position: absolute; top: 13px; left: 12px; }
