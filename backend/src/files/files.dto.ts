@@ -37,6 +37,10 @@ export class ConfirmBody {
   @ApiProperty() @IsBoolean() confirmed!: boolean;
 }
 
+export class TextContentBody {
+  @ApiProperty({ maxLength: 512_000 }) @IsString() @Length(0, 512_000) content!: string;
+}
+
 export class UploadCreated {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ example: partSize, description: 'Tamaño de parte en bytes, salvo la última.' }) partSize!: number;
@@ -51,6 +55,7 @@ class StorageVolume {
 class LargeFile {
   @ApiProperty({ type: String, format: 'uuid' }) id!: string;
   @ApiProperty({ type: String }) name!: string;
+  @ApiProperty({ type: String }) parentId!: string;
   @ApiProperty({ type: String, example: '1048576' }) size!: string;
 }
 

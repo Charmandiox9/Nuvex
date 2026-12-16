@@ -139,6 +139,28 @@
   word-break: break-word;
 }
 
+.textEditorWrap {
+  width: min(100%, 960px);
+  height: min(100%, 78svh);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+
+.textEditor {
+  width: 100%;
+  height: 100%;
+  padding: 16px;
+  border-radius: 10px;
+  border: 1px solid #ffffff28;
+  background: #101511;
+  color: #eef3eb;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  resize: none;
+}
+
 .pdfPreview {
   width: min(100%, 1020px);
   height: min(100%, 82svh);

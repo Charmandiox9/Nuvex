@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query
 import { ApiBody, ApiConsumes, ApiCookieAuth, ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiResponse, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { AuthService } from '../auth/auth.service';
-import { BatchBody, CompleteBody, ChangeBody, ConfirmBody, FolderBody, StorageOverview, UploadBody, UploadCreated } from './files.dto';
+import { BatchBody, CompleteBody, ChangeBody, ConfirmBody, FolderBody, StorageOverview, TextContentBody, UploadBody, UploadCreated } from './files.dto';
 import { FilesService } from './files.service';
 
 @ApiTags('Archivos')
@@ -93,6 +93,12 @@ export class FileController {
   @Post('entries/:id/process') @HttpCode(202)
   async process(@Req() req: Request, @Param('id') id: string, @Query('video') video?: string) {
     await this.files.process(await this.owner(req), id, video === '1');
+  }
+
+  @Put('entries/:id/content')
+  @ApiOperation({ summary: 'Actualiza el contenido de un archivo de texto pequeño.' })
+  async updateTextContent(@Req() req: Request, @Param('id') id: string, @Body() body: TextContentBody) {
+    return this.files.updateTextContent(await this.owner(req), id, body.content);
   }
 
   @Get('entries/:id/content')

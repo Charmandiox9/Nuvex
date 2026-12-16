@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import type { Readable } from 'node:stream';
 import archiver from 'archiver';
@@ -73,8 +73,8 @@ export class FilesService {
         SELECT COALESCE(SUM(size), 0)::text AS used,
           COALESCE(SUM(size) FILTER (WHERE trashed), 0)::text AS "trashBytes",
           COALESCE(COUNT(*) FILTER (WHERE NOT trashed AND "mediaStatus" = 'failed'), 0)::int AS "failedMediaCount",
-          (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'size', size::text) ORDER BY size DESC, id), '[]'::jsonb)
-            FROM (SELECT id, name, size FROM files WHERE NOT trashed ORDER BY size DESC, id LIMIT 10) largest) AS "largestFiles",
+          (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'parentId', "parentId", 'size', size::text) ORDER BY size DESC, id), '[]'::jsonb)
+            FROM (SELECT id, name, "parentId", size FROM files WHERE NOT trashed ORDER BY size DESC, id LIMIT 10) largest) AS "largestFiles",
           (SELECT COALESCE(jsonb_agg(jsonb_build_object('category', category, 'bytes', total::text, 'count', cnt) ORDER BY total DESC), '[]'::jsonb)
             FROM (SELECT category, SUM(size) AS total, COUNT(*)::int AS cnt FROM categorized GROUP BY category) cats) AS categories,
           (SELECT COALESCE(jsonb_agg(jsonb_build_object('hash', hash, 'size', size, 'files', files) ORDER BY wasted DESC), '[]'::jsonb)
@@ -566,6 +566,21 @@ export class FilesService {
     if (download) res.attachment(download).type('application/octet-stream');
     if (!object.Body) throw new NotFoundException('Archivo no disponible.');
     await pipeline(object.Body as Readable, res);
+  }
+
+  async updateTextContent(ownerId: string, id: string, content: string) {
+    const row = await this.active(ownerId, id);
+    if (row.kind !== 'file' || !row.objectKey) throw new BadRequestException('Solo se pueden editar archivos.');
+    const buffer = Buffer.from(content, 'utf8');
+    if (buffer.length > 512_000) throw new BadRequestException('El archivo supera el límite de edición en línea.');
+    const { used, quota } = await this.quota(ownerId);
+    if (BigInt(used) - row.size + BigInt(buffer.length) > BigInt(quota)) {
+      throw new HttpException('No hay espacio disponible en tu cuota.', 413);
+    }
+    const contentHash = createHash('sha256').update(buffer).digest('hex');
+    await this.storage.put(row.objectKey, buffer, buffer.length);
+    await this.db.client.entry.update({ where: { id }, data: { size: BigInt(buffer.length), contentHash } });
+    return { size: buffer.length.toString() };
   }
 
   async content(ownerId: string, id: string, mode: string, req: Request, res: Response) {

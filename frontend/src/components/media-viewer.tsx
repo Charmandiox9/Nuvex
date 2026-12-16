@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Download, FileText, Maximize, Minimize, RotateCcw, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronLeft, ChevronRight, Download, FileText, Maximize, Minimize, Pencil, RotateCcw, RotateCw, Save, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { sileo } from 'sileo';
 import { api, content, gql } from '@/lib/api';
 import { formatBytes, message } from '@/lib/format';
 import { previewQuery } from '@/graphql/entries';
@@ -53,6 +54,7 @@ export function MediaViewer({
   fetchEntry = true, canDownload = true, resolveUrl,
 }: Props) {
   const { t, locale } = useI18n();
+  const cache = useQueryClient();
   const [zoom, setZoom] = useState(100);
   const [rotation, setRotation] = useState(0);
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>();
@@ -60,6 +62,9 @@ export function MediaViewer({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [textContent, setTextContent] = useState<string>();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
   const [pdfUrl, setPdfUrl] = useState<string>();
   const [docLoading, setDocLoading] = useState(false);
   const [error, setError] = useState('');
@@ -108,6 +113,8 @@ export function MediaViewer({
     setDuration(undefined);
     setPlaybackRate(1);
     setTextContent(undefined);
+    setEditing(false);
+    setDraft('');
     setPdfUrl(undefined);
     setError('');
   }, [current?.id]);
@@ -190,6 +197,7 @@ export function MediaViewer({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         if (document.fullscreenElement) { event.preventDefault(); void document.exitFullscreen(); }
+        else if (editing) { event.preventDefault(); setEditing(false); }
         else onClose();
       }
       const inControl = event.target instanceof Element
@@ -217,11 +225,30 @@ export function MediaViewer({
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [go, imageReady, isImage, isVideo, onClose, toggleFullscreen]);
+  }, [editing, go, imageReady, isImage, isVideo, onClose, toggleFullscreen]);
 
   useEffect(() => {
     if (hasNextPage && index >= items.length - 2) onNeedMore?.();
   }, [hasNextPage, index, items.length, onNeedMore]);
+
+  async function saveText() {
+    if (!entry || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      await api('/entries/' + entry.id + '/content', 'PUT', { content: draft });
+      setTextContent(draft);
+      setEditing(false);
+      sileo.success({ title: t('drive.changesSaved') });
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ['entries'] }),
+        cache.invalidateQueries({ queryKey: ['quota'] }),
+        cache.invalidateQueries({ queryKey: ['storage-overview'] }),
+        cache.invalidateQueries({ queryKey: ['viewer', entry.id] }),
+      ]);
+    } catch (failure) { setError(message(failure)); }
+    finally { setSaving(false); }
+  }
 
   async function retry() {
     if (!entry) return;
@@ -280,6 +307,10 @@ export function MediaViewer({
           <button type="button" className="icon-button" aria-label={t('viewer.zoomReset')} title={t('viewer.zoomReset')} disabled={zoom === 100} onClick={() => setZoom(100)}>{zoom}%</button>
           <button type="button" className="icon-button" aria-label={t('viewer.rotate')} title={t('viewer.rotate')} onClick={() => setRotation(deg => (deg + 90) % 360)}><RotateCw size={18} /></button>
         </>}
+        {isText && fetchEntry && canDownload && textContent !== undefined && !editing && (
+          <button type="button" className="icon-button" aria-label={t('viewer.edit')} title={t('viewer.edit')}
+            onClick={() => { setDraft(textContent); setEditing(true); }}><Pencil size={18} /></button>
+        )}
         <button type="button" className="icon-button" onClick={() => void toggleFullscreen()}
           aria-label={t(isFullscreen ? 'viewer.exitFullscreen' : 'viewer.fullscreen')}
           title={t(isFullscreen ? 'viewer.exitFullscreen' : 'viewer.fullscreen')}>
@@ -316,7 +347,16 @@ export function MediaViewer({
         </div>}
         {isAudio && <audio key={entry.id} src={urlFor(entry, 'preview')} controls preload="metadata" />}
         {docLoading && <p className="lightbox-status" role="status">{t('viewer.documentLoading')}</p>}
-        {isText && textContent !== undefined && <pre className={styles.textPreview}>{textContent}</pre>}
+        {isText && textContent !== undefined && (editing ? (
+          <div className={styles.textEditorWrap}>
+            <textarea className={styles.textEditor} value={draft} disabled={saving} maxLength={512_000}
+              aria-label={entry.name} onChange={(event) => setDraft(event.target.value)} />
+            <div className="actions">
+              <button type="button" className="secondary" disabled={saving} onClick={() => setEditing(false)}>{t('panel.cancel')}</button>
+              <button type="button" className="primary" disabled={saving} onClick={() => void saveText()}><Save size={16} /> {t('viewer.save')}</button>
+            </div>
+          </div>
+        ) : <pre className={styles.textPreview}>{textContent}</pre>)}
         {isPdf && pdfUrl && <iframe className={styles.pdfPreview} title={entry.name} src={pdfUrl} />}
         {isVideo && !videoReady && entry.hasPreview && <img className={styles.image} src={urlFor(entry, 'thumb')} alt={entry.name} />}
         {(isImage && !imageReady) || (isVideo && !videoReady) ? <p className="lightbox-status" role="status">{entry.mediaStatus === 'failed' ? t('drive.previewFailed') : t('drive.preparing')}</p> : null}
