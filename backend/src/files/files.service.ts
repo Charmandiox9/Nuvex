@@ -213,31 +213,33 @@ export class FilesService {
     const sortBy: Prisma.EntryOrderByWithRelationInput = sort === 'recent' ? { updatedAt: 'desc' } : sort === 'size' ? { size: 'desc' } : { name: 'asc' };
     // "folder" ordena después de "file" en texto: descendente deja las carpetas primero.
     const foldersFirst: Prisma.EntryOrderByWithRelationInput = { kind: 'desc' };
+    const where: Prisma.EntryWhereInput = {
+      ownerId, trashedAt: view === 'trash' ? { not: null } : null,
+      ...(view === 'trash' ? { purging: false } : {}),
+      ...(view === 'gallery' ? { mediaStatus: { not: 'none' } } : {}),
+      ...(view === 'files' && !global ? { parentId } : {}),
+      ...(query ? { name: { contains: query, mode: 'insensitive' } } : {}),
+      ...(filters.kind ? { kind: filters.kind } : {}),
+      ...(filters.mimePrefix ? { mime: { startsWith: filters.mimePrefix } } : {}),
+      ...(filters.minSize !== undefined || filters.maxSize !== undefined ? {
+        size: {
+          ...(filters.minSize !== undefined ? { gte: filters.minSize } : {}),
+          ...(filters.maxSize !== undefined ? { lte: filters.maxSize } : {}),
+        },
+      } : {}),
+      ...(filters.from || filters.to ? {
+        updatedAt: {
+          ...(filters.from ? { gte: filters.from } : {}),
+          ...(filters.to ? { lte: filters.to } : {}),
+        },
+      } : {}),
+    };
     const batchSize = global ? 101 : take + 1;
     const fetchBatch = (after?: string) => this.db.client.entry.findMany({
-      where: {
-        ownerId, trashedAt: view === 'trash' ? { not: null } : null,
-        ...(view === 'trash' ? { purging: false } : {}),
-        ...(view === 'gallery' ? { mediaStatus: { not: 'none' } } : {}),
-        ...(view === 'files' && !global ? { parentId } : {}),
-        ...(query ? { name: { contains: query, mode: 'insensitive' } } : {}),
-        ...(filters.kind ? { kind: filters.kind } : {}),
-        ...(filters.mimePrefix ? { mime: { startsWith: filters.mimePrefix } } : {}),
-        ...(filters.minSize !== undefined || filters.maxSize !== undefined ? {
-          size: {
-            ...(filters.minSize !== undefined ? { gte: filters.minSize } : {}),
-            ...(filters.maxSize !== undefined ? { lte: filters.maxSize } : {}),
-          },
-        } : {}),
-        ...(filters.from || filters.to ? {
-          updatedAt: {
-            ...(filters.from ? { gte: filters.from } : {}),
-            ...(filters.to ? { lte: filters.to } : {}),
-          },
-        } : {}),
-      },
+      where,
       orderBy: [foldersFirst, sortBy, { id: 'asc' }], take: batchSize, ...(after ? { cursor: { id: after }, skip: 1 } : {}),
     });
+    const totalPromise = !cursor ? this.db.client.entry.count({ where }) : Promise.resolve(undefined);
     const visible: ReturnType<typeof serializeEntry>[] = [];
     let after = cursor;
     do {
@@ -246,7 +248,12 @@ export class FilesService {
       if (rows.length < batchSize) break;
       after = rows.at(-1)?.id;
     } while (visible.length <= take);
-    return { items: visible.slice(0, take), nextCursor: visible.length > take ? visible[take - 1].id : undefined };
+    const totalCount = await totalPromise;
+    return {
+      items: visible.slice(0, take),
+      nextCursor: visible.length > take ? visible[take - 1].id : undefined,
+      ...(totalCount !== undefined ? { totalCount } : {}),
+    };
   }
 
   async folderCreate(ownerId: string, body: FolderBody, reuse = false) {

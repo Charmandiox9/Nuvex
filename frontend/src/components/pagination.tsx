@@ -38,7 +38,7 @@ export function Pagination({ page, pages, hasNext = false, busy = false, onSelec
       ? <span key={'gap-' + index} className="pagination-gap" aria-hidden="true">…</span>
       : <button type="button" key={item} className={'pagination-page' + (item === current ? ' is-current' : '')}
         aria-label={t('pagination.page', { page: item })} aria-current={item === current ? 'page' : undefined}
-        onClick={() => onSelect(item)}>{item}</button>)}
+        disabled={busy} onClick={() => onSelect(item)}>{item}</button>)}
     <button type="button" className="icon-button" aria-label={t('pagination.next')} disabled={!canNext || busy}
       onClick={() => onSelect(current + 1)}><ChevronRight size={17} /></button>
   </nav>;

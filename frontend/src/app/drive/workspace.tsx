@@ -20,7 +20,7 @@ import { Brand } from '@/components/brand';
 import { FileVisual } from '@/components/file-visual';
 import { Skeleton } from '@/components/skeleton';
 import { isPdfPreviewable, isTextPreviewable, MediaViewer } from '@/components/media-viewer';
-import { Pagination } from '@/components/pagination';
+import { Pagination, pageCount } from '@/components/pagination';
 import { RowMenu } from '@/components/row-menu';
 import { Imports, LinkPanel, Settings } from './panels';
 import { ConfirmationPassword } from './security';
@@ -257,7 +257,11 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   const transfers = useTransfers(refresh, t);
   const allRows = entries.data?.pages.flatMap((item) => item.items) ?? [];
   const loadedPages = entries.data?.pages.length ?? 0;
-  const pageIndex = Math.min(page, Math.max(loadedPages, 1));
+  const totalItems = entries.data?.pages[0]?.totalCount;
+  const totalPages = entries.hasNextPage && totalItems != null
+    ? Math.max(loadedPages, pageCount(totalItems, PAGE_SIZE))
+    : Math.max(loadedPages, 1);
+  const pageIndex = Math.min(page, totalPages);
   const rows = entries.data?.pages[pageIndex - 1]?.items ?? [];
   const mediaItems = allRows.filter(isViewableMedia);
   const viewerIndex = viewerId ? mediaItems.findIndex((item) => item.id === viewerId) : -1;
@@ -277,11 +281,16 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     setOp({ name, rows });
   }
   async function goToPage(target: number) {
-    if (target < 1 || target === pageIndex) return;
-    if (target <= loadedPages) { setPage(target); return; }
-    if (!entries.hasNextPage || entries.isFetchingNextPage) return;
-    await entries.fetchNextPage();
-    setPage(target);
+    if (target < 1 || target === pageIndex || entries.isFetchingNextPage) return;
+    let loaded = loadedPages;
+    let hasMore = Boolean(entries.hasNextPage);
+    while (target > loaded && hasMore) {
+      const result = await entries.fetchNextPage();
+      if (result.isError) return;
+      loaded = result.data?.pages.length ?? loaded;
+      hasMore = Boolean(result.hasNextPage);
+    }
+    setPage(Math.min(target, Math.max(loaded, 1)));
   }
   async function goToFolderPage(target: number) {
     if (target < 1 || target === destinationIndex) return;
@@ -979,7 +988,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
               </article></Fragment>;
             })}
           </div>}
-          <Pagination page={pageIndex} pages={loadedPages} hasNext={Boolean(entries.hasNextPage)}
+          <Pagination page={pageIndex} pages={totalPages} hasNext={Boolean(entries.hasNextPage)}
             busy={entries.isFetchingNextPage} onSelect={(target) => void goToPage(target)} />
         </div>}
         {view === 'transfers' && <div className="panel-column"><Transfers transfers={transfers.transfers} cancel={transfers.cancel} retry={transfers.retry} skip={transfers.skip} /><WorkerMetrics /></div>}

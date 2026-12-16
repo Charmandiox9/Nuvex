@@ -13,4 +13,4 @@ export type Entry = {
   trashedAt?: string;
 };
 
-export type Page = { items: Entry[]; nextCursor?: string };
+export type Page = { items: Entry[]; nextCursor?: string; totalCount?: number };

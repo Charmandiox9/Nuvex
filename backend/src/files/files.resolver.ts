@@ -41,6 +41,7 @@ class FileItem {
 class FilePage {
   @Field(() => [FileItem]) items!: FileItem[];
   @Field({ nullable: true }) nextCursor?: string;
+  @Field(() => Int, { nullable: true }) totalCount?: number;
 }
 
 @Resolver()
