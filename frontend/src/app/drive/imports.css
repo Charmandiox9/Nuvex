@@ -66,6 +66,63 @@
   border-radius: 10px;
   background: var(--canvas);
 }
+.import-state-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.import-state-pill,
+.import-state-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.import-state-pill {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+.import-state-pill.is-active {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.import-state-badge {
+  padding: 3px 8px;
+  border: 1px solid transparent;
+}
+.import-state-queued {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--muted);
+}
+.import-state-processing {
+  background: var(--nav-active-bg);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.import-state-completed {
+  background: var(--nav-active-bg);
+  color: var(--accent);
+}
+.import-state-failed {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+.import-job-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.import-job-error {
+  color: var(--danger-text);
+}
 .import-folder-path {
   flex-wrap: wrap;
   padding-bottom: 9px;

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clock, Copy, FileJson, KeyRound, Languages, Link2, Monitor, Palette, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Copy, FileJson, KeyRound, Languages, Link2, LoaderCircle, Monitor, Palette, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { sileo } from 'sileo';
 import { api } from '@/lib/api';
 import { message } from '@/lib/format';
@@ -442,10 +442,38 @@ export function Imports({ parentId, folderName }: { parentId: string; folderName
           {Object.entries(stateKey).map(([state, key]) => <option key={state} value={state}>{t(key)}</option>)}
         </select>
       </div>
+      {jobRows.length > 0 && <div className="import-state-summary" role="group" aria-label={t('importUi.filterState')}>
+        {(['queued', 'processing', 'completed', 'failed'] as const).map(state => {
+          const count = jobRows.filter(item => item.state === state).length;
+          if (!count) return null;
+          const active = jobStatus === state;
+          return <button key={state} type="button" aria-pressed={active}
+            className={`import-state-pill import-state-${state}${active ? ' is-active' : ''}`}
+            onClick={() => { setJobStatus(active ? '' : state); setJobPage(1); }}>
+            {state === 'queued' && <Clock size={14} aria-hidden="true" />}
+            {state === 'processing' && <LoaderCircle size={14} className="import-spinner" aria-hidden="true" />}
+            {state === 'completed' && <CheckCircle2 size={14} aria-hidden="true" />}
+            {state === 'failed' && <AlertCircle size={14} aria-hidden="true" />}
+            <span>{t(stateKey[state])} ({count})</span>
+          </button>;
+        })}
+      </div>}
       {jobRows.length === 0 && <p>{t('panel.noImports')}</p>}
       {jobRows.length > 0 && filteredJobs.length === 0 && <p>{t('importUi.noMatches')}</p>}
       {visibleJobs.map((item) => <article className="transfer" key={item.id}>
-        <div><strong>{item.name || item.url}</strong><small>{t(stateKey[item.state] ?? item.state)}{item.error && ' · ' + item.error}</small></div>
+        <div>
+          <strong>{item.name || item.url}</strong>
+          <div className="import-job-meta">
+            <span className={`import-state-badge import-state-${item.state}`}>
+              {item.state === 'queued' && <Clock size={13} aria-hidden="true" />}
+              {item.state === 'processing' && <LoaderCircle size={13} className="import-spinner" aria-hidden="true" />}
+              {item.state === 'completed' && <CheckCircle2 size={13} aria-hidden="true" />}
+              {item.state === 'failed' && <AlertCircle size={13} aria-hidden="true" />}
+              {t(stateKey[item.state] ?? item.state)}
+            </span>
+            {item.error && <small className="import-job-error">{item.error}</small>}
+          </div>
+        </div>
         {item.state === 'failed' && <button className="secondary" onClick={() => run(async () => {
           await api('/imports/' + item.id + '/retry', 'POST'); await jobs.refetch();
         })}>{t('panel.retry')}</button>}
