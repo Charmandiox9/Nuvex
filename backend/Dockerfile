@@ -9,6 +9,7 @@ COPY backend/package.json backend/package.json
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile --store-dir /pnpm/store
 COPY . .
 RUN pnpm build:server
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm --filter @nuvex/backend --prod deploy --legacy --store-dir /pnpm/store /app/backend-prod
 
 FROM build AS web-build
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -23,23 +24,42 @@ COPY --from=web-build --chown=node:node /app/frontend/.next/static ./frontend/.n
 USER node
 CMD ["node", "frontend/server.js"]
 
-FROM build AS media-runtime
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked apt-get update -qq && apt-get install -qq -y --no-install-recommends libjxl-tools
+FROM node:24-bookworm-slim AS runtime-base
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked apt-get update -qq && apt-get install -qq -y --no-install-recommends openssl ca-certificates libjxl-tools
 RUN install -d -m 0700 -o node -g node /work
 ENV TMPDIR=/work
 
-FROM media-runtime AS api
+FROM runtime-base AS api
 WORKDIR /app/backend
 ENV NODE_ENV=production
+COPY --from=build --chown=node:node /app/backend-prod ./
+COPY --from=build --chown=node:node /app/backend/dist ./dist
+COPY --from=build --chown=node:node /app/backend/prisma ./prisma
 USER node
 CMD ["node", "dist/src/main.js"]
 
-FROM media-runtime AS worker
+FROM runtime-base AS worker-base
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked apt-get update -qq && apt-get install -qq -y --no-install-recommends ffmpeg fonts-dejavu-core
+
+FROM worker-base AS worker
 WORKDIR /app/backend
 ENV NODE_ENV=production
+COPY --from=build --chown=node:node /app/backend-prod ./
+COPY --from=build --chown=node:node /app/backend/dist ./dist
+COPY --from=build --chown=node:node /app/backend/prisma ./prisma
 USER node
 CMD ["node", "dist/src/worker/main.js"]
+
+FROM node:24-bookworm-slim AS migrate
+WORKDIR /app/backend
+ENV COREPACK_HOME=/opt/corepack
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked apt-get update -qq && apt-get install -qq -y --no-install-recommends openssl ca-certificates
+RUN corepack enable
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm add --store-dir /pnpm/store prisma@7.10.1 dotenv@17
+COPY --from=build /app/backend/package.json ./package.json
+COPY --from=build /app/backend/prisma.config.ts ./prisma.config.ts
+COPY --from=build /app/backend/prisma ./prisma
+CMD ["pnpm", "migrate"]
 
 FROM caddy:2.10-alpine AS caddy
 COPY backend/infra/Caddyfile /etc/caddy/Caddyfile

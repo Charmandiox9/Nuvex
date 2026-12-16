@@ -59,11 +59,11 @@ services:
 
   migrate:
     <<: *runtime
-    image: ${NUVEX_API_IMAGE:-nuvex-api:local}
+    image: ${NUVEX_MIGRATE_IMAGE:-nuvex-migrate:local}
     build:
       context: .
       dockerfile: backend/Dockerfile
-      target: api
+      target: migrate
     restart: "no"
     command: ["pnpm", "migrate"]
     networks: [data]
