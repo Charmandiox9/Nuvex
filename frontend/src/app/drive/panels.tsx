@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileJson, KeyRound, Languages, Link2, Monitor, Palette, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { Clock, Copy, FileJson, KeyRound, Languages, Link2, Monitor, Palette, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { sileo } from 'sileo';
 import { api } from '@/lib/api';
 import { message } from '@/lib/format';
@@ -62,6 +62,16 @@ export function LinkPanel() {
     if (target > pages && (await links.fetchNextPage()).isError) return;
     setPage(target);
   }
+  async function renew(id: string) {
+    setBusy(true);
+    setError('');
+    try {
+      await api('/shares/' + id + '/renew', 'POST');
+      await Promise.all([cache.invalidateQueries({ queryKey: ['links'] }), cache.invalidateQueries({ queryKey: ['active-shares'] })]);
+      sileo.success({ title: t('panel.linkRenewed') });
+    } catch (cause) { setError(message(cause)); }
+    finally { setBusy(false); }
+  }
   async function revoke(id: string) {
     setBusy(true);
     setError('');
@@ -104,8 +114,20 @@ export function LinkPanel() {
           <button className="secondary" disabled={busy} onClick={resetConfirmation}>{t('panel.cancel')}</button>
           <button className="primary" disabled={busy} onClick={() => void revoke(link.id)}>{t(busy ? 'panel.revoking' : 'panel.revokeNow')}</button>
         </div>
-      </div> : (link.status === 'active' || link.status === 'exhausted') &&
-        <button className="secondary" disabled={busy} onClick={() => { setError(''); setConfirmId(link.id); }}>{t('panel.revoke')}</button>}
+      </div> : <div className="actions">
+        <button type="button" className="icon-button" disabled={busy} aria-label={t('panel.copyLink')} title={t('panel.copyLink')}
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(`${location.origin}/s/${link.id}`);
+              sileo.success({ title: t('panel.linkCopied') });
+            } catch { /* Clipboard may be unavailable outside secure context. */ }
+          }}><Copy size={16} /></button>
+        {link.status !== 'revoked' && <button type="button" className="secondary" disabled={busy} onClick={() => void renew(link.id)}>
+          <Clock size={15} /> {t('panel.renewLink')}
+        </button>}
+        {(link.status === 'active' || link.status === 'exhausted') &&
+          <button className="secondary" disabled={busy} onClick={() => { setError(''); setConfirmId(link.id); }}>{t('panel.revoke')}</button>}
+      </div>}
     </article>)}
     <Pagination page={current} pages={pages} hasNext={links.hasNextPage} busy={busy || links.isFetchingNextPage} onSelect={target => void selectPage(target)} />
   </section>;
@@ -188,9 +210,34 @@ export function Settings() {
 }
 
 type Candidate = { url: string; name: string; checked: boolean; kind?: string };
+type PendingImportBatch = {
+  parentId: string;
+  destinationName: string;
+  items: { url: string; name?: string }[];
+  sentCount: number;
+  status: 'running' | 'paused' | 'failed';
+  error?: string;
+};
+const IMPORT_BATCH_SIZE = 50;
+const IMPORT_QUEUE_KEY = 'nuvex-import-batch';
+
+function readPendingBatch(): PendingImportBatch | undefined {
+  try {
+    const raw = localStorage.getItem(IMPORT_QUEUE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as PendingImportBatch;
+    if (!parsed || !Array.isArray(parsed.items) || typeof parsed.sentCount !== 'number' || parsed.sentCount >= parsed.items.length) return undefined;
+    return parsed.status === 'running' ? { ...parsed, status: 'paused' } : parsed;
+  } catch {
+    return undefined;
+  }
+}
+
 export function Imports({ parentId, folderName }: { parentId: string; folderName: string }) {
   const { t } = useI18n();
   const jsonPicker = useRef<HTMLInputElement>(null);
+  const pauseRequested = useRef(false);
+  const [pendingBatch, setPendingBatch] = useState<PendingImportBatch | undefined>();
   const [json, setJson] = useState('');
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [destinationId, setDestinationId] = useState(parentId);
@@ -224,9 +271,17 @@ export function Imports({ parentId, folderName }: { parentId: string; folderName
   const stateKey: Record<string, string> = { queued: 'panel.state.queued', processing: 'panel.state.processing', completed: 'panel.state.completed', failed: 'panel.state.failed' };
 
   useEffect(() => {
+    setPendingBatch(readPendingBatch());
+  }, []);
+  useEffect(() => {
     setDestinationId(parentId);
     setDestinationName(folderName);
   }, [parentId, folderName]);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const shared = params.get('url') || params.get('text');
+    if (shared) setJson(current => current || JSON.stringify({ shared }, null, 2));
+  }, []);
 
   async function run(action: () => Promise<void>) {
     setError('');
@@ -245,10 +300,45 @@ export function Imports({ parentId, folderName }: { parentId: string; folderName
       if (!result.urls.length) setError(t('panel.noValidLinks'));
     });
   }
+  function persistBatch(next: PendingImportBatch | undefined) {
+    setPendingBatch(next);
+    try {
+      if (next) localStorage.setItem(IMPORT_QUEUE_KEY, JSON.stringify(next));
+      else localStorage.removeItem(IMPORT_QUEUE_KEY);
+    } catch { /* Ignore storage quota errors. */ }
+  }
+  async function processBatch(initial: PendingImportBatch) {
+    pauseRequested.current = false;
+    setError('');
+    setBusy(true);
+    let current: PendingImportBatch = { ...initial, status: 'running', error: undefined };
+    persistBatch(current);
+    try {
+      while (current.sentCount < current.items.length) {
+        if (pauseRequested.current) {
+          persistBatch({ ...current, status: 'paused', error: undefined });
+          return;
+        }
+        const chunk = current.items.slice(current.sentCount, current.sentCount + IMPORT_BATCH_SIZE);
+        await api('/imports', 'POST', { parentId: current.parentId, items: chunk });
+        current = { ...current, sentCount: current.sentCount + chunk.length };
+        persistBatch(current);
+      }
+      persistBatch(undefined);
+      setCandidates([]);
+      setShowConsent(false);
+      await jobs.refetch();
+      sileo.success({ title: t('panel.importQueued') });
+    } catch (cause) {
+      persistBatch({ ...current, status: 'failed', error: message(cause) });
+    } finally {
+      setBusy(false);
+    }
+  }
   function loadJsonFile(file: File | undefined) {
     if (!file) return;
     void run(async () => {
-      if (file.size > 512_000) throw new Error(t('panel.jsonTooBig'));
+      if (file.size > 5_000_000) throw new Error(t('panel.jsonTooBig'));
       setJson(await file.text()); setCandidates([]); setShowConsent(false);
     });
   }
@@ -279,6 +369,19 @@ export function Imports({ parentId, folderName }: { parentId: string; folderName
         </div>
       </form>
       {error && <p className="error" role="alert">{error}</p>}
+      {pendingBatch && <div className="import-batch-status stack" role="status">
+        <strong>{t('importUi.batchProgress', { folder: pendingBatch.destinationName, sent: pendingBatch.sentCount, total: pendingBatch.items.length })}</strong>
+        <progress value={pendingBatch.sentCount} max={pendingBatch.items.length} />
+        {pendingBatch.error && <p className="error" role="alert">{pendingBatch.error}</p>}
+        <div className="actions">
+          {pendingBatch.status === 'running' ? (
+            <button type="button" className="secondary" onClick={() => { pauseRequested.current = true; }}>{t('importUi.pauseBatch')}</button>
+          ) : (
+            <button type="button" className="primary" disabled={busy} onClick={() => void processBatch(pendingBatch)}>{t('importUi.resumeBatch')}</button>
+          )}
+          <button type="button" className="secondary" disabled={pendingBatch.status === 'running'} onClick={() => persistBatch(undefined)}>{t('importUi.discardBatch')}</button>
+        </div>
+      </div>}
       {candidates.length > 0 && <div className="candidate-list">
         <div className="import-result-meta">
           <span>{t('importUi.reviewCount', { selected: selected.length, total: candidates.length })}</span>
@@ -307,9 +410,12 @@ export function Imports({ parentId, folderName }: { parentId: string; folderName
         </article>)}</div>
         <Pagination page={currentCandidatePage} pages={candidatePages} onSelect={setCandidatePage} />
         <div className="actions">
-          <button className="primary" disabled={!selected.length || busy} onClick={() => run(async () => {
-            await api('/imports', 'POST', { parentId: destinationId, items: selected.map(({ url, name }) => ({ url, ...(name.trim() ? { name } : {}) })) });
-            setCandidates([]); setShowConsent(false); await jobs.refetch(); sileo.success({ title: t('panel.importQueued') });
+          <button className="primary" disabled={!selected.length || busy} onClick={() => void processBatch({
+            parentId: destinationId,
+            destinationName,
+            items: selected.map(({ url, name }) => ({ url, ...(name.trim() ? { name } : {}) })),
+            sentCount: 0,
+            status: 'running',
           })}>{t(selected.length === 1 ? 'panel.saveFilesOne' : 'panel.saveFilesOther', { count: selected.length })}</button>
           {deepseek.data?.configured && <button className="secondary" disabled={!selected.length || busy} onClick={() => setShowConsent(!showConsent)}>{t('panel.suggestDeepseek')}</button>}
         </div>

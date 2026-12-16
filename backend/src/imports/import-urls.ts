@@ -20,7 +20,7 @@ export function publicIp(value: string) {
 export function extractUrls(input: unknown) {
   const found = new Set<string>();
   const pending: unknown[] = [input];
-  while (pending.length && found.size < 100) {
+  while (pending.length && found.size < 2000) {
     const value = pending.pop();
     if (typeof value === 'string') {
       const url = importUrl(value.trim());

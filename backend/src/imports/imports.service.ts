@@ -44,7 +44,7 @@ export class ImportsService {
   }
 
   async list(ownerId: string) {
-    return this.db.client.importItem.findMany({ where: { ownerId }, take: 100, orderBy: { updatedAt: 'desc' } });
+    return this.db.client.importItem.findMany({ where: { ownerId }, take: 200, orderBy: { updatedAt: 'desc' } });
   }
 
   async retry(ownerId: string, id: string) {
