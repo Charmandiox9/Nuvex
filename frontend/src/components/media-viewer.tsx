@@ -25,6 +25,9 @@ type Props = {
 };
 
 const playbackRates = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const MIN_ZOOM = 25;
+const MAX_ZOOM = 300;
+const ZOOM_STEP = 25;
 const MAX_TEXT_PREVIEW_BYTES = 512_000;
 const MAX_PDF_PREVIEW_BYTES = 25_000_000;
 const textExtensions = /\.(txt|md|markdown|json|csv|tsv|log|yaml|yml|xml|ini|conf|env|ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|css|scss|html|sql|sh)$/i;
@@ -208,8 +211,8 @@ export function MediaViewer({
       else if (!inControl && event.key === 'ArrowLeft') go(-1);
       else if (!inControl && (event.key === 'f' || event.key === 'F')) { event.preventDefault(); void toggleFullscreen(); }
       else if (!inControl && (event.key === 'r' || event.key === 'R') && isImage && imageReady) setRotation(deg => (deg + 90) % 360);
-      else if ((event.key === '+' || event.key === '=') && isImage) setZoom(value => Math.min(300, value + 25));
-      else if (event.key === '-' && isImage) setZoom(value => Math.max(100, value - 25));
+      else if ((event.key === '+' || event.key === '=') && isImage) setZoom(value => Math.min(MAX_ZOOM, value + ZOOM_STEP));
+      else if (event.key === '-' && isImage) setZoom(value => Math.max(MIN_ZOOM, value - ZOOM_STEP));
       else if (!inControl && isVideo && video.current) {
         const key = event.key.toLowerCase();
         if (key === ' ' || key === 'k') {
@@ -305,8 +308,8 @@ export function MediaViewer({
       <span className={styles.position} aria-live="polite">{t('viewer.position', { current: index + 1, total: items.length })}</span>
       <div className={`actions ${styles.tools}`}>
         {isImage && imageReady && <>
-          <button type="button" className="icon-button" aria-label={t('viewer.zoomIn')} title={t('viewer.zoomIn')} disabled={zoom >= 300} onClick={() => setZoom(value => Math.min(300, value + 25))}><ZoomIn size={18} /></button>
-          <button type="button" className="icon-button" aria-label={t('viewer.zoomOut')} title={t('viewer.zoomOut')} disabled={zoom <= 100} onClick={() => setZoom(value => Math.max(100, value - 25))}><ZoomOut size={18} /></button>
+          <button type="button" className="icon-button" aria-label={t('viewer.zoomIn')} title={t('viewer.zoomIn')} disabled={zoom >= MAX_ZOOM} onClick={() => setZoom(value => Math.min(MAX_ZOOM, value + ZOOM_STEP))}><ZoomIn size={18} /></button>
+          <button type="button" className="icon-button" aria-label={t('viewer.zoomOut')} title={t('viewer.zoomOut')} disabled={zoom <= MIN_ZOOM} onClick={() => setZoom(value => Math.max(MIN_ZOOM, value - ZOOM_STEP))}><ZoomOut size={18} /></button>
           <button type="button" className="icon-button" aria-label={t('viewer.zoomReset')} title={t('viewer.zoomReset')} disabled={zoom === 100} onClick={() => setZoom(100)}>{zoom}%</button>
           <button type="button" className="icon-button" aria-label={t('viewer.rotate')} title={t('viewer.rotate')} onClick={() => setRotation(deg => (deg + 90) % 360)}><RotateCw size={18} /></button>
         </>}
@@ -327,7 +330,7 @@ export function MediaViewer({
       <div className={`lightbox-media ${styles.media} ${zoom > 100 ? styles.zoomed : ''}`}>
         {isImage && imageReady && <img className={styles.image} src={urlFor(entry, 'preview')} alt={entry.name}
           style={{ width: `${zoom}%`, ...(rotation ? { transform: `rotate(${rotation}deg)` } : {}) }}
-          onDoubleClick={() => setZoom(value => (value > 100 ? 100 : 200))}
+          onDoubleClick={() => setZoom(value => (value !== 100 ? 100 : 200))}
           onLoad={(event) => setDimensions({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} />}
         {isVideo && videoReady && <div className={`video-frame ${styles.videoFrame}`} ref={videoFrame}>
           <video ref={video} key={entry.id} src={urlFor(entry, 'preview')} poster={entry.hasPreview ? urlFor(entry, 'thumb') : undefined}
