@@ -420,6 +420,7 @@ export const messages = {
     'viewer.filmstrip': 'Miniaturas de la galería',
     'viewer.documentLoading': 'Cargando documento…',
     'viewer.documentTooLarge': 'El archivo es demasiado grande para previsualizarlo aquí. Descárgalo para abrirlo.',
+    'viewer.videoPlaybackError': 'Tu navegador no pudo reproducir este formato de video.',
     // Paginación
     'pagination.aria': 'Paginación',
     'pagination.prev': 'Página anterior',
@@ -883,6 +884,7 @@ export const messages = {
     'viewer.filmstrip': 'Gallery thumbnails',
     'viewer.documentLoading': 'Loading document…',
     'viewer.documentTooLarge': 'This file is too large to preview here. Download it to open.',
+    'viewer.videoPlaybackError': 'Your browser could not play this video format.',
     // Pagination
     'pagination.aria': 'Pagination',
     'pagination.prev': 'Previous page',

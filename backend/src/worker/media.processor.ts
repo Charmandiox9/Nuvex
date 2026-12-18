@@ -25,6 +25,28 @@ async function renderVideo(source: string, output: string, tag?: string) {
     '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-threads', '1', '-c:a', 'aac', '-movflags', '+faststart', output]);
 }
 
+export type VideoProbeInfo = {
+  streams: { codec_type: string; codec_name: string; pix_fmt?: string }[];
+  format: { format_name: string };
+};
+
+export function isCompatibleVideo(mime: string, info: VideoProbeInfo): boolean {
+  const video = info.streams.find((stream) => stream.codec_type === 'video');
+  if (!video) return false;
+  const audio = info.streams.find((stream) => stream.codec_type === 'audio');
+  const formats = info.format.format_name.split(',');
+  if (mime === 'video/mp4' && formats.includes('mp4')) {
+    const validVideo =
+      (video.codec_name === 'h264' && video.pix_fmt === 'yuv420p') ||
+      (video.codec_name === 'av1' && (video.pix_fmt === 'yuv420p' || video.pix_fmt === 'yuv420p10le'));
+    return validVideo && (!audio || ['aac', 'opus', 'mp3'].includes(audio.codec_name));
+  }
+  if (mime === 'video/webm' && formats.includes('webm')) {
+    return ['vp8', 'vp9', 'av1'].includes(video.codec_name) && (!audio || ['opus', 'vorbis'].includes(audio.codec_name));
+  }
+  return false;
+}
+
 export async function renderMedia({ database, storage }: Pick<WorkerContext, 'database' | 'storage'>, row: Entry, transcode: boolean) {
   if (!row.objectKey) return;
   const original = row.objectKey;
@@ -41,14 +63,9 @@ export async function renderMedia({ database, storage }: Pick<WorkerContext, 'da
         return;
       }
       const { stdout } = await exec('ffprobe', ['-v', 'error', ...ffInput, '-show_streams', '-show_format', '-of', 'json', source], { timeout: 30_000 });
-      const info = JSON.parse(stdout) as { streams: { codec_type: string; codec_name: string; pix_fmt?: string }[]; format: { format_name: string } };
-      const video = info.streams.find((stream) => stream.codec_type === 'video');
-      const audio = info.streams.find((stream) => stream.codec_type === 'audio');
-      if (!video) throw new Error('El archivo no contiene video.');
-      const compatible = (row.mime === 'video/mp4' && info.format.format_name.split(',').includes('mp4') &&
-        video.codec_name === 'h264' && video.pix_fmt === 'yuv420p' && (!audio || audio.codec_name === 'aac')) ||
-        (row.mime === 'video/webm' && info.format.format_name.split(',').includes('webm') &&
-        ['vp8', 'vp9', 'av1'].includes(video.codec_name) && (!audio || ['opus', 'vorbis'].includes(audio.codec_name)));
+      const info = JSON.parse(stdout) as VideoProbeInfo;
+      if (!info.streams.some((stream) => stream.codec_type === 'video')) throw new Error('El archivo no contiene video.');
+      const compatible = isCompatibleVideo(row.mime, info);
       const poster = join(dir, 'poster.webp');
       await ffmpeg([...ffInput, '-i', source, '-frames:v', '1', '-vf', 'scale=480:-2', '-c:v', 'libwebp', poster]);
       await saveFile(storage, prefix + 'poster.webp', poster);

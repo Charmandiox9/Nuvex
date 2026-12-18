@@ -67,6 +67,7 @@ export function MediaViewer({
   const [saving, setSaving] = useState(false);
   const [pdfUrl, setPdfUrl] = useState<string>();
   const [docLoading, setDocLoading] = useState(false);
+  const [videoError, setVideoError] = useState(false);
   const [error, setError] = useState('');
   const overlay = useRef<HTMLDivElement>(null);
   const videoFrame = useRef<HTMLDivElement>(null);
@@ -116,6 +117,7 @@ export function MediaViewer({
     setEditing(false);
     setDraft('');
     setPdfUrl(undefined);
+    setVideoError(false);
     setError('');
   }, [current?.id]);
 
@@ -252,6 +254,7 @@ export function MediaViewer({
 
   async function retry() {
     if (!entry) return;
+    setVideoError(false);
     setError('');
     try {
       await api('/entries/' + entry.id + '/process' + (isVideo ? '?video=1' : ''), 'POST');
@@ -332,6 +335,10 @@ export function MediaViewer({
             onLoadedMetadata={(event) => {
               event.currentTarget.playbackRate = playbackRate;
               setDuration(event.currentTarget.duration);
+            }}
+            onError={() => {
+              setVideoError(true);
+              setError(t('viewer.videoPlaybackError'));
             }} />
           <div className={styles.videoTools}>
             <label>{t('viewer.speed')}
@@ -360,7 +367,7 @@ export function MediaViewer({
         {isPdf && pdfUrl && <iframe className={styles.pdfPreview} title={entry.name} src={pdfUrl} />}
         {isVideo && !videoReady && entry.hasPreview && <img className={styles.image} src={urlFor(entry, 'thumb')} alt={entry.name} />}
         {(isImage && !imageReady) || (isVideo && !videoReady) ? <p className="lightbox-status" role="status">{entry.mediaStatus === 'failed' ? t('drive.previewFailed') : t('drive.preparing')}</p> : null}
-        {needsAction && <button type="button" className="secondary" onClick={() => void retry()}><RotateCcw size={16} /> {entry.mediaStatus === 'failed' ? t('drive.retryPreview') : t('drive.prepareVideo')}</button>}
+        {(needsAction || (fetchEntry && videoError)) && <button type="button" className="secondary" onClick={() => void retry()}><RotateCcw size={16} /> {entry.mediaStatus === 'failed' ? t('drive.retryPreview') : t('drive.prepareVideo')}</button>}
       </div>
       {items.length > 1 && <button type="button" className="lightbox-nav" aria-label={t('viewer.next')} title={t('viewer.next')} disabled={index === items.length - 1} onClick={() => go(1)}><ChevronRight size={28} /></button>}
     </div>
