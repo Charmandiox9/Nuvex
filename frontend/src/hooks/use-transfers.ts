@@ -67,7 +67,8 @@ export function useTransfers(refresh: () => void, t: TFunction) {
 
   function cancel(id: string) {
     const task = tasks.current.get(id);
-    if (!task || !['queued', 'verifying', 'uploading'].includes(task.state)) return;
+    if (!task || !['queued', 'verifying', 'uploading', 'interrupted', 'duplicate'].includes(task.state)) return;
+    pending.current = pending.current.filter((item) => item !== id);
     update(task, { state: 'cancelled', error: undefined });
     tasks.current.delete(id);
     if (task.controller) task.controller.abort();
@@ -75,6 +76,14 @@ export function useTransfers(refresh: () => void, t: TFunction) {
       if (task.upload) claimedUploads.current.delete(task.upload.id);
       void cancelUpload(task.upload);
     }
+  }
+
+  function pause(id: string) {
+    const task = tasks.current.get(id);
+    if (!task || !['queued', 'verifying', 'uploading'].includes(task.state)) return;
+    pending.current = pending.current.filter((item) => item !== id);
+    update(task, { state: 'interrupted', error: undefined });
+    task.controller?.abort();
   }
 
   async function uploadFile(task: Task) {
@@ -238,5 +247,5 @@ export function useTransfers(refresh: () => void, t: TFunction) {
     update(task, { state: 'skipped' });
   }
 
-  return { transfers, add, cancel, retry, skip };
+  return { transfers, add, cancel, pause, retry, skip };
 }

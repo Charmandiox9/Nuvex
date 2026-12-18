@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { animate, stagger } from 'animejs';
 import {
   Film, ArrowLeft, ArrowUpFromLine, ChevronRight, Copy, Download, Eye, FileJson, FilePlus2, Folder, FolderInput, FolderPlus, FolderUp,
@@ -27,6 +27,7 @@ import { ConfirmationPassword } from './security';
 import { StoragePanel } from './storage';
 import { drivePath, driveRouteFromPathname, type DriveRoute, type DriveView } from './routes';
 import { TransferSummary, Transfers, WorkerMetrics } from '@/components/transfers';
+import { TransferToast, type ImportJobToast } from '@/components/transfer-toast';
 import { SearchAssistant } from './search-assistant';
 import { useListingOptions } from './use-listing-options';
 import { useTransfers } from '@/hooks/use-transfers';
@@ -167,16 +168,15 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   const parentId = view === 'files' ? (folderId ?? '') : (path.at(-1)?.id ?? '');
   const folderName = path.at(-1)?.name ?? t('drive.section.files');
   const folderReady = !folderId || Boolean(folderPath.data && !folderPath.isError);
-  const entries = useInfiniteQuery({
-    queryKey: ['entries', view, parentId, filter, sort, typeFilter, dateFilter, sizeFilter],
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => gql<{ entries: Page }>(
+  const entries = useQuery({
+    queryKey: ['entries', view, parentId, filter, sort, typeFilter, dateFilter, sizeFilter, page],
+    queryFn: () => gql<{ entries: Page }>(
       driveQuery,
-      { view, parentId, search: filter, cursor: pageParam, limit: PAGE_SIZE, sort, kind: filters.kind, mimePrefix: filters.mimePrefix, from: filters.from, minSize: filters.minSize, maxSize: filters.maxSize },
+      { view, parentId, search: filter, offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE, sort, kind: filters.kind, mimePrefix: filters.mimePrefix, from: filters.from, minSize: filters.minSize, maxSize: filters.maxSize },
     ).then((data) => data.entries),
-    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    placeholderData: keepPreviousData,
     enabled: Boolean(me.data && showListing && folderReady),
-    refetchInterval: query => query.state.data?.pages.some(page => page.items.some(isProcessing)) ? 4500 : 60_000,
+    refetchInterval: query => query.state.data?.items.some(isProcessing) ? 4500 : 60_000,
   });
   const quota = useQuery({ queryKey: ['quota'], queryFn: () => api<{ used: string; quota: string }>('/quota'), enabled: Boolean(me.data) });
   const activeShares = useQuery({
@@ -187,7 +187,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
   const sharedIds = useMemo(() => new Set(activeShares.data?.items.map(item => item.entryId) ?? []), [activeShares.data]);
   const importJobs = useQuery({
     queryKey: ['imports'],
-    queryFn: () => api<{ state: string }[]>('/imports'),
+    queryFn: () => api<ImportJobToast[]>('/imports'),
     enabled: Boolean(me.data),
     refetchInterval: query => query.state.data?.some(item => ['queued', 'processing'].includes(item.state)) ? 4000 : false,
   });
@@ -255,15 +255,14 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     void cache.invalidateQueries({ queryKey: ['folder-path'] });
   };
   const transfers = useTransfers(refresh, t);
-  const allRows = entries.data?.pages.flatMap((item) => item.items) ?? [];
-  const loadedPages = entries.data?.pages.length ?? 0;
-  const totalItems = entries.data?.pages[0]?.totalCount;
-  const totalPages = entries.hasNextPage && totalItems != null
-    ? Math.max(loadedPages, pageCount(totalItems, PAGE_SIZE))
-    : Math.max(loadedPages, 1);
+  const rows = entries.data?.items ?? [];
+  const totalItems = entries.data?.totalCount;
+  const totalPages = totalItems != null
+    ? pageCount(totalItems, PAGE_SIZE)
+    : Math.max(page + (entries.data?.nextCursor ? 1 : 0), 1);
   const pageIndex = Math.min(page, totalPages);
-  const rows = entries.data?.pages[pageIndex - 1]?.items ?? [];
-  const mediaItems = allRows.filter(isViewableMedia);
+  const hasNext = pageIndex < totalPages || Boolean(entries.data?.nextCursor);
+  const mediaItems = rows.filter(isViewableMedia);
   const viewerIndex = viewerId ? mediaItems.findIndex((item) => item.id === viewerId) : -1;
   const active = rows.filter((row) => selected.includes(row.id));
   const allSelected = rows.length > 0 && rows.every((row) => selected.includes(row.id));
@@ -280,17 +279,9 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     setShareHours(24);
     setOp({ name, rows });
   }
-  async function goToPage(target: number) {
-    if (target < 1 || target === pageIndex || entries.isFetchingNextPage) return;
-    let loaded = loadedPages;
-    let hasMore = Boolean(entries.hasNextPage);
-    while (target > loaded && hasMore) {
-      const result = await entries.fetchNextPage();
-      if (result.isError) return;
-      loaded = result.data?.pages.length ?? loaded;
-      hasMore = Boolean(result.hasNextPage);
-    }
-    setPage(Math.min(target, Math.max(loaded, 1)));
+  function goToPage(target: number) {
+    if (target < 1 || target === pageIndex) return;
+    setPage(Math.min(target, totalPages));
   }
   async function goToFolderPage(target: number) {
     if (target < 1 || target === destinationIndex) return;
@@ -847,6 +838,13 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
           <Link className="secondary" href={drivePath('files')}>{t('drive.section.files')}</Link>
         </div>}
         {showListing && folderReady && <div ref={listing}>
+          {view === 'files' && <div className="gallery-types" role="group" aria-label={t('drive.filterTypeAria')}>
+            {(['', 'folder', 'file'] as const).map(type => <button type="button" key={type} aria-pressed={typeFilter === type}
+              onClick={() => updateOptions({ type })}>
+              {type === 'folder' ? <Folder size={16} /> : type === 'file' ? <FilePlus2 size={16} /> : <Images size={16} />}
+              {t(type === 'folder' ? 'drive.folder' : type === 'file' ? 'drive.filterFile' : 'drive.filterTypeAll')}
+            </button>)}
+          </div>}
           {gallery && <div className="gallery-types" role="group" aria-label={t('drive.filterTypeAria')}>
             {(['', 'image', 'video'] as const).map(type => <button type="button" key={type} aria-pressed={typeFilter === type}
               onClick={() => updateOptions({ type })}>
@@ -925,7 +923,7 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
               </div>
             ))}
           </div>}
-          {entries.isSuccess && !allRows.length && <div className="empty">
+          {entries.isSuccess && !rows.length && <div className="empty">
             <div className="empty-icon">{view === 'trash' ? <Trash2 /> : view === 'gallery' ? <Images /> : <Folder />}</div>
             <h2>{filter || filters.active ? t('drive.emptyNoResults') : view === 'trash' ? t('drive.emptyTrash') : view === 'gallery' ? t('drive.emptyGallery') : t('drive.emptyFolder')}</h2>
             {view === 'files' && !filter && !filters.active && <p>{t('drive.emptyHint')}</p>}
@@ -988,10 +986,10 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
               </article></Fragment>;
             })}
           </div>}
-          <Pagination page={pageIndex} pages={totalPages} hasNext={Boolean(entries.hasNextPage)}
-            busy={entries.isFetchingNextPage} onSelect={(target) => void goToPage(target)} />
+          <Pagination page={pageIndex} pages={totalPages} hasNext={hasNext}
+            busy={entries.isFetching} onSelect={(target) => goToPage(target)} />
         </div>}
-        {view === 'transfers' && <div className="panel-column"><Transfers transfers={transfers.transfers} cancel={transfers.cancel} retry={transfers.retry} skip={transfers.skip} /><WorkerMetrics /></div>}
+        {view === 'transfers' && <div className="panel-column"><Transfers transfers={transfers.transfers} cancel={transfers.cancel} pause={transfers.pause} retry={transfers.retry} skip={transfers.skip} /><WorkerMetrics /></div>}
         {view === 'imports' && <div className="panel-column"><Imports parentId={parentId} folderName={folderName} /></div>}
         {view === 'links' && <div className="panel-column"><LinkPanel /></div>}
         {view === 'storage' && <StoragePanel openTrash={() => router.push(drivePath('trash'))} />}
@@ -1102,7 +1100,21 @@ function Drive({ route: { view, folderId } }: { route: DriveRoute }) {
     {viewerId && viewerIndex >= 0 && <MediaViewer items={mediaItems} index={viewerIndex}
       onClose={() => setViewerId(undefined)}
       onIndexChange={(index) => setViewerId(mediaItems[index]?.id)}
-      hasNextPage={Boolean(entries.hasNextPage)}
-      onNeedMore={() => { if (entries.hasNextPage && !entries.isFetchingNextPage) void entries.fetchNextPage(); }} />}
+      hasNextPage={hasNext}
+      onNeedMore={() => { if (!entries.isFetching && hasNext) setPage(current => current + 1); }} />}
+    {view !== 'transfers' && <TransferToast
+      transfers={transfers.transfers}
+      imports={importJobs.data ?? []}
+      pause={transfers.pause}
+      retry={transfers.retry}
+      cancel={transfers.cancel}
+      skip={transfers.skip}
+      retryImport={async (id) => {
+        await api('/imports/' + id + '/retry', 'POST');
+        await importJobs.refetch();
+      }}
+      openTransfers={() => router.push(drivePath('transfers'))}
+      openImports={() => router.push(drivePath('imports'))}
+    />}
   </main>;
 }

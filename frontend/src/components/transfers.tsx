@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { ArrowUpFromLine, FileJson, RotateCcw, Search, X } from 'lucide-react';
+import { ArrowUpFromLine, FileJson, Pause, RotateCcw, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Pagination, pageCount, pageSlice } from '@/components/pagination';
 import { formatBytes } from '@/lib/format';
@@ -9,8 +9,8 @@ import type { Transfer } from '@/hooks/use-transfers';
 import { selectTransfers, matchesTransferFilter, type TransferFilter } from './transfer-list';
 import './transfer-list.css';
 
-export function Transfers({ transfers, cancel, retry, skip }: {
-  transfers: Transfer[]; skip: (id: string) => Promise<void>; cancel: (id: string) => void; retry: (id: string) => void;
+export function Transfers({ transfers, cancel, pause, retry, skip }: {
+  transfers: Transfer[]; skip: (id: string) => Promise<void>; cancel: (id: string) => void; pause?: (id: string) => void; retry: (id: string) => void;
 }) {
   const { t, locale } = useI18n();
   const [filter, setFilter] = useState<TransferFilter>('all');
@@ -68,7 +68,8 @@ export function Transfers({ transfers, cancel, retry, skip }: {
       </div>}
       {item.error && <span className="error">{item.error}</span>}
       {item.state === 'interrupted' && <button type="button" className="secondary" aria-label={t('transfers.retryAria', { name: item.name })} onClick={() => retry(item.id)}>{t('transfers.retry')}</button>}
-      {['queued', 'verifying', 'uploading'].includes(item.state) && <button type="button" className="icon-button" aria-label={t('transfers.cancelAria', { name: item.name })} onClick={() => cancel(item.id)}><X size={16} /></button>}
+      {pause && ['queued', 'verifying', 'uploading'].includes(item.state) && <button type="button" className="icon-button" aria-label={t('transfers.pauseAria', { name: item.name })} title={t('transfers.pause')} onClick={() => pause(item.id)}><Pause size={16} /></button>}
+      {['queued', 'verifying', 'uploading', 'interrupted'].includes(item.state) && <button type="button" className="icon-button" aria-label={t('transfers.cancelAria', { name: item.name })} onClick={() => cancel(item.id)}><X size={16} /></button>}
     </article>)}
     {filtered.length > 0 && <div className="transfer-list-footer">
       <label className="transfer-page-size"><span>{t('transferList.pageSize')}</span>

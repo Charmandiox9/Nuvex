@@ -27,3 +27,85 @@
   .transfer-list-footer { align-items: center; flex-wrap: wrap; }
   .transfer-list-footer .pagination { margin-inline-start: auto; }
 }
+
+.transfer-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 40;
+  width: min(390px, calc(100vw - 32px));
+  background: var(--sidebar);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 20px 42px -18px rgba(0, 0, 0, .55);
+  overflow: hidden;
+  display: grid;
+}
+.transfer-toast-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 8px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.transfer-toast-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  font-weight: 620;
+  font-size: 13px;
+  color: var(--text);
+}
+.transfer-toast-title span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.transfer-toast-title svg { flex: none; color: var(--accent); }
+.transfer-toast-head-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.transfer-toast-head-actions .icon-button,
+.transfer-toast-item-actions .icon-button { min-width: 30px; min-height: 30px; padding: 5px; }
+.transfer-toast-overall { height: 3px; border-radius: 0; }
+.transfer-toast-body {
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: grid;
+}
+.transfer-toast-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.transfer-toast-item:last-child { border-bottom: 0; }
+.transfer-toast-item-info { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.transfer-toast-item-info strong,
+.transfer-toast-item-info small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+.transfer-toast-item-info small { color: var(--muted); }
+.transfer-toast-item-info progress { height: 3px; margin-top: 2px; }
+.transfer-toast-item-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.transfer-toast-dup-actions { display: flex; gap: 6px; margin-top: 4px; }
+.transfer-toast-dup-actions button { min-height: 30px; padding: 4px 10px; font-size: 12px; }
+.transfer-toast-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 6px 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.transfer-toast-foot .text-button { font-size: 12px; min-height: 28px; }
