@@ -203,7 +203,7 @@ export class FilesService {
     });
   }
 
-  async list(ownerId: string, parentId: string, search: string, view: string, cursor?: string, sort = 'name', filters: ListFilters = {}, limit = 100) {
+  async list(ownerId: string, parentId: string, search: string, view: string, cursor?: string, sort = 'name', filters: ListFilters = {}, limit = 100, offset?: number) {
     const take = Math.min(Math.max(Math.trunc(Number.isFinite(limit) ? limit : 100), 1), 100);
     if (view === 'files' && parentId) await this.folderPath(ownerId, parentId);
     const query = search.trim().slice(0, 200);
@@ -234,20 +234,47 @@ export class FilesService {
         },
       } : {}),
     };
+    const skip = offset !== undefined ? Math.max(Math.trunc(Number.isFinite(offset) ? offset : 0), 0) : undefined;
     const batchSize = global ? 101 : take + 1;
-    const fetchBatch = (after?: string) => this.db.client.entry.findMany({
-      where,
-      orderBy: [foldersFirst, sortBy, { id: 'asc' }], take: batchSize, ...(after ? { cursor: { id: after }, skip: 1 } : {}),
-    });
-    const totalPromise = !cursor ? this.db.client.entry.count({ where }) : Promise.resolve(undefined);
+    const totalPromise = (!cursor || skip !== undefined) ? this.db.client.entry.count({ where }) : Promise.resolve(undefined);
     const visible: ReturnType<typeof serializeEntry>[] = [];
-    let after = cursor;
-    do {
-      const rows = await fetchBatch(after);
-      visible.push(...(global ? await this.visibleEntries(ownerId, rows) : rows.map(serializeEntry)));
-      if (rows.length < batchSize) break;
-      after = rows.at(-1)?.id;
-    } while (visible.length <= take);
+    if (skip !== undefined && !global) {
+      const rows = await this.db.client.entry.findMany({
+        where,
+        orderBy: [foldersFirst, sortBy, { id: 'asc' }],
+        take: batchSize,
+        skip,
+      });
+      visible.push(...rows.map(serializeEntry));
+    } else {
+      const fetchBatch = (after?: string, rawSkip = 0) => this.db.client.entry.findMany({
+        where,
+        orderBy: [foldersFirst, sortBy, { id: 'asc' }],
+        take: batchSize,
+        ...(after ? { cursor: { id: after }, skip: 1 } : rawSkip ? { skip: rawSkip } : {}),
+      });
+      let after = cursor;
+      let skipped = 0;
+      let rawSkip = skip ?? 0;
+      do {
+        const rows = await fetchBatch(after, rawSkip);
+        rawSkip = 0;
+        const pageRows = global ? await this.visibleEntries(ownerId, rows) : rows.map(serializeEntry);
+        if (skip !== undefined && skipped < skip) {
+          const need = skip - skipped;
+          if (pageRows.length <= need) {
+            skipped += pageRows.length;
+          } else {
+            skipped = skip;
+            visible.push(...pageRows.slice(need));
+          }
+        } else {
+          visible.push(...pageRows);
+        }
+        if (rows.length < batchSize) break;
+        after = rows.at(-1)?.id;
+      } while (visible.length <= take);
+    }
     const totalCount = await totalPromise;
     return {
       items: visible.slice(0, take),

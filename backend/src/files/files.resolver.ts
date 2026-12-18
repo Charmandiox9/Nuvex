@@ -55,6 +55,7 @@ export class FilesResolver {
     @Args('search', { type: () => String, defaultValue: '' }) search: string,
     @Args('view', { type: () => String, defaultValue: 'files' }) view: string,
     @Args('cursor', { type: () => String, nullable: true }) cursor?: string,
+    @Args('offset', { type: () => Int, nullable: true }) offset?: number,
     @Args('limit', { type: () => Int, nullable: true }) limit?: number,
     @Args('sort', { type: () => String, defaultValue: 'name' }) sort = 'name',
     @Args('kind', { type: () => String, nullable: true }) kind?: string,
@@ -74,7 +75,7 @@ export class FilesResolver {
       from: parseDate(from),
       to: parseDate(to),
     };
-    return this.files.list((await this.auth.session(req)).ownerId, parentId, search, view, cursor, sort, filters, limit);
+    return this.files.list((await this.auth.session(req)).ownerId, parentId, search, view, cursor, sort, filters, limit, offset);
   }
 
   @GqlQuery(() => [FileItem])
