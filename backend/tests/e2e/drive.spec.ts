@@ -270,7 +270,7 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
     await expect(page.getByRole('article')).toHaveCount(3);
     const mobile = info.project.name === 'mobile';
     if (mobile) await page.getByRole('button', { name: 'Filtros' }).click();
-    await page.getByLabel('Filtrar por tipo').selectOption('folder');
+    await page.getByRole('combobox', { name: 'Filtrar por tipo' }).selectOption('folder');
     await page.getByLabel('Filtrar por fecha').selectOption('week');
     await page.getByLabel('Filtrar por tamaño').selectOption('small');
     await page.getByLabel('Orden de archivos').selectOption('recent');
