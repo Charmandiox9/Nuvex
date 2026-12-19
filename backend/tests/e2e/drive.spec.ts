@@ -177,7 +177,7 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
     await expect(guest.getByRole('link', { name: 'Descargar' })).toBeVisible();
     expect((await guest.request.get('/api/v1/storage/overview')).status()).toBe(401);
   } finally { await context.close(); }
-  await page.getByRole('button', { name: 'Cerrar', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Compartir' }).getByRole('button', { name: 'Cerrar', exact: true }).click();
   await page.getByRole('button', { name: 'Mover a papelera' }).click();
   await navigation.getByRole('link', { name: 'Papelera', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Seleccionar renombrado.txt' }).check();
