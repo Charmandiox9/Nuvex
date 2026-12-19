@@ -50,15 +50,8 @@ COPY --from=build --chown=node:node /app/backend/prisma ./prisma
 USER node
 CMD ["node", "dist/src/worker/main.js"]
 
-FROM node:24-bookworm-slim AS migrate
+FROM build AS migrate
 WORKDIR /app/backend
-ENV COREPACK_HOME=/opt/corepack
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked apt-get update -qq && apt-get install -qq -y --no-install-recommends openssl ca-certificates
-RUN corepack enable
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm add --store-dir /pnpm/store prisma@7.10.1 dotenv@17
-COPY --from=build /app/backend/package.json ./package.json
-COPY --from=build /app/backend/prisma.config.ts ./prisma.config.ts
-COPY --from=build /app/backend/prisma ./prisma
 CMD ["pnpm", "migrate"]
 
 FROM caddy:2.10-alpine AS caddy
