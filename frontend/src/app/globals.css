@@ -34,6 +34,7 @@
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; }
+html { scroll-padding-bottom: 72px; }
 body { margin: 0; color: var(--text); background: var(--canvas); font: 15px/1.5 var(--font); }
 h1, h2, p { margin: 0; }
 h1 { font-size: clamp(2rem, 4vw, 3rem); line-height: 1.09; font-weight: 690; letter-spacing: -.055em; }

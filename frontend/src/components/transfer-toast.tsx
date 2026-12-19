@@ -58,8 +58,16 @@ export function TransferToast({
   );
 
   useEffect(() => {
-    if (hasOngoing) setDismissed(false);
-  }, [hasOngoing]);
+    if (hasOngoing) {
+      setDismissed(false);
+      return;
+    }
+    if (failedImports.length === 0 && visibleTransfers.length > 0) {
+      setCollapsed(true);
+      const timer = window.setTimeout(() => setDismissed(true), 4000);
+      return () => window.clearTimeout(timer);
+    }
+  }, [hasOngoing, failedImports.length, visibleTransfers.length]);
 
   if (dismissed || (visibleTransfers.length === 0 && visibleImports.length === 0)) return null;
 
@@ -149,9 +157,9 @@ export function TransferToast({
         </div>
       </div>)}
     </div>}
-    <footer className="transfer-toast-foot">
+    {!collapsed && <footer className="transfer-toast-foot">
       {visibleTransfers.length > 0 && <button type="button" className="text-button" onClick={openTransfers}>{t('transfers.open')}</button>}
       {visibleImports.length > 0 && <button type="button" className="text-button" onClick={openImports}>{t('drive.section.imports')}</button>}
-    </footer>
+    </footer>}
   </aside>;
 }
