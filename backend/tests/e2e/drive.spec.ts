@@ -118,7 +118,7 @@ test('configura TOTP, sube, renombra, comparte y restaura', async ({ page, brows
   await choose(['nota.txt', 'apuntes.txt', 'lista.txt'].map((name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(name) })));
   await expect(page.getByRole('heading', { name: 'Documentos' })).toBeVisible();
   await choose([{ name: 'reintento.txt', mimeType: 'text/plain', buffer: Buffer.alloc(blockBytes + 1, 65) }]);
-  const summary = page.getByRole('button', { name: /^Ver transferencias/ });
+  const summary = page.locator('.topbar').getByRole('button', { name: /^Ver transferencias/ });
   await expect(summary).toHaveText(/En curso: 3 · En cola: 1/);
   await summary.click();
   await expect(page).toHaveURL(/\/drive\/transfers$/);
